@@ -202,4 +202,7 @@ trapdoor/
 
 - Whether BASIN or the 2611.13412 budgeter has released code
 - Whether the trapped regime reproduces on a single 24–80 GB GPU
-- Trapped-state thresholds: the classifier now takes them from section 7.1 of the BASIN paper (arXiv 2611.02543), read via a summary; a verbatim check against the paper is still pending
+
+### Confirmed
+
+- Trapped-state thresholds: the classifier's rules match the text of section 7.1 of the BASIN paper (arXiv 2611.02543), checked against a text extraction of the PDF (figures and tables not covered). The paper gives no formal rule for "healthy" and does not say which metric "improves"; those remain our choices (see docs/classifier.md).

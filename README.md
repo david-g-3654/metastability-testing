@@ -77,10 +77,11 @@ only to run the tests.
   failure, not numbers for any real engine or GPU. Do not quote its output as
   a measurement; see [docs/simulator.md](docs/simulator.md) for its assumptions
   (including ones the paper does not make) and known limitations.
-- The classifier's paper rules come from our reading of section 7.1 of arXiv
-  2611.02543 via a summary and still need a verbatim check. Several rules
-  (healthy, the improvement measure, the baseline window, sample attribution,
-  never-started, the overloaded fallbacks) are our own choices.
+- The classifier's paper rules match the text of section 7.1 of arXiv
+  2611.02543. Several rules (healthy, the improvement measure, the baseline
+  window, sample attribution, never-started, the overloaded fallbacks) are our
+  own choices, and a few paper details are not modelled yet (see
+  [docs/classifier.md](docs/classifier.md)).
 - Labels describe the end state: a run that degraded and fully recovered
   before the final two windows is labelled healthy.
 - The papers the blueprint relies on are preprints.

@@ -32,11 +32,11 @@ from trapdoor.sim import (INTERVENTIONS, KILL_RECOVERY_BOUND_S, POST_SURGE_HIGH_
 | Arrivals | Poisson with a piecewise-constant rate: `base_rate_per_s`, times `surge_factor` in `[surge_start_s, surge_end_s)`, and times `post_surge_factor` from `surge_end_s` on. When a draw crosses a rate boundary, it is redrawn from the boundary. This is exact because the exponential is memoryless. |
 | Session | `randint(turns_min, turns_max)` calls. Call `k` (counting from 0) sends the shared prefix plus a private context of `initial_context_tokens + k * context_growth_tokens`. An exponential think/tool gap with mean `gap_mean_s` separates consecutive calls. The first call is submitted on arrival. |
 | Server | `num_slots` slots fed by one FIFO queue of calls. First calls and continuation calls share the queue. |
-| Call service | Prefill of the uncached private tokens at `prefill_tokens_per_s`, then `output_tokens` decode steps. All steps of a call use one inter-token latency (ITL), fixed when the call starts: `itl_idle_s + (itl_full_s - itl_idle_s) * (busy/num_slots) ** itl_power`, where `busy` includes the call itself. ITL is computed once per call, not once per token. With the defaults, ITL is 0.02 s when idle, 0.0275 s at half occupancy, 0.050 s at about 79 % occupancy and 0.08 s at saturation. |
+| Call service | Prefill of the uncached private tokens at `prefill_tokens_per_s`, then `output_tokens` decode steps. All steps of a call use one inter-token latency (ITL), fixed when the call starts: `itl_idle_s + (itl_full_s - itl_idle_s) * (decoding/num_slots) ** itl_power`, where `decoding` counts the call itself plus the in-service calls that have finished prefill. Calls still prefilling (for example recomputing an evicted prefix) do not slow decode. ITL is computed once per call, not once per token, and the decoding count is taken at call start, not at the call's own decode start. With the defaults, ITL is 0.02 s when idle, 0.035 s with 16 calls decoding, crosses 50 ms at 21 decoding calls, and is 0.14 s with all 32 decoding. |
 | Cache | The shared prefix (`shared_prefix_tokens`) is pinned and always hits. Each session holds a private prefix of whole `cache_block_tokens` blocks. A lookup at service start refreshes recency. When a non-final call completes, the session's entry becomes that call's private prompt. Room is made by trimming the least recently used session *tail-first, block by block*, then the next one. A call can therefore hit part of its prefix. An entry is released when its session ends or is removed. |
 | Slowdown | `(completion - arrival) / reference`, so it includes the first-call wait. The reference is the session's own gaps plus, for each call, the service it would get unloaded (one busy slot) with a warm cache (the previous private prompt cached up to whole blocks and capacity). |
 | Goodput | A departure with `slowdown <= slowdown_limit` and at least `itl_ok_fraction_min` of its decode steps at ITL `<= itl_slo_s`. |
-| λref | `reference_rate_per_s = warm_critical_rate_per_s() = num_slots / warm session slot-seconds at itl_full_s`. This is the session rate at which a warm cache keeps every slot busy. It is reported but not used by the model. |
+| λref | `reference_rate_per_s = warm_critical_rate_per_s() = num_slots / warm session slot-seconds at warm_saturation_itl_s()`. This is the session rate at which a warm cache keeps every slot busy. At saturation only the decoding share of slots sets the ITL, and that share depends on the ITL, so `warm_saturation_itl_s()` solves the fixed point. It is an analytic estimate of the paper's λref (the steady-state overload rate without a surge); see "λref scale" below for how it compares with the measured overload rate. It is reported but not used by the model. |
 
 ### Controls
 
@@ -100,12 +100,25 @@ Modules:
 | `gap_mean_s` | 30 | Ours. Healthy sessions last about 15 to 25 min. |
 | `num_slots` | 32 | Ours. |
 | `prefill_tokens_per_s` | 3 500 | Ours. This is an effective per-slot rate. It sets the cold/warm ratio, which sets the trapped departure rate. |
-| `itl_idle_s`, `itl_full_s`, `itl_power` | 0.02, 0.08, 3 | Ours. ITL is below 50 ms at healthy occupancy and above it at saturation. |
+| `itl_idle_s`, `itl_full_s`, `itl_power` | 0.02, 0.14, 3 | Ours. ITL is below 50 ms at healthy load and above it when a warm system saturates (about 0.077 s at the fixed point). `itl_full_s` was chosen so λref stays close to its earlier value (761.6/h, previously 741/h) and the presets keep their regimes. |
 | `cache_capacity_tokens` | 1.2e7 | Ours. It sits above the healthy footprint and below the surge peak. |
 | `cache_block_tokens` | 256 | Ours. |
 | `slowdown_limit`, `itl_slo_s`, `itl_ok_fraction_min` | 4, 0.05, 0.95 | Goodput thresholds. |
 
-λref = 0.2059 sessions/s (741/h). Every preset uses base rate 0.5 λref = 0.1029/s.
+λref = 0.2116 sessions/s (761.6/h). Every preset uses base rate 0.5 λref = 0.1058/s.
+
+### λref scale
+
+The paper's λref is the overload rate measured without a surge, and its runs
+start at half of it. Ours is the same kind of quantity (an overload rate, not
+the pre-surge rate), but computed analytically. Measured with a cache too large
+to thrash and no surge (12 000 s runs, seeds 0 to 2), the system stays healthy at
+1.10 λref for 2 of 3 seeds, is overloaded at 1.125 λref for 2 of 3, and is
+overloaded for every seed from 1.15 λref. **So our λref is about 10 to 13 % below
+the measured overload rate.** To compare a fraction quoted here with the paper,
+divide it by about 1.1 to 1.15: for example, d = 0.16 to 0.19 λref here is about
+0.14 to 0.17 of the measured overload rate, and the 0.1 / 0.2 arms are about
+0.09 / 0.18.
 
 ## Presets
 
@@ -116,30 +129,35 @@ All presets use `bin_s = 60`.
 | `trapped` | Surge x5 over [1800, 2400) s, then the base rate again. 6000 s. | The surge pushes the private footprint past the cache. LRU then evicts exactly the sessions that are next in the FIFO queue. Calls run mostly cold, TTFT reaches minutes, and the backlog keeps the footprint above the cliff at the base rate. |
 | `healthy` | Trapped without the surge. | Same workload, below the cliff. |
 | `recovering` | Cache 1e9 (cannot thrash), surge [1800, 3000) s. 6000 s. | The backlog drains at the warm rate. The run ends mid-recovery: W1 is degraded, and W2 is either not degraded or has improved by at least 25 %. |
-| `overloaded` | Cache 1e9, `surge_factor = post_surge_factor = 2.5`. | A permanent step at 1800 s to 1.25 λref. The queue grows while the hit rate stays at about 0.95, so it is overloaded with cache reuse retained, not trapped. |
+| `overloaded` | Cache 1e9, `surge_factor = post_surge_factor = 2.8`. | A permanent step at 1800 s to 1.4 λref (about 1.25 times the measured overload rate; at 1.25 λref, 2 of 50 seeds ended healthy). The queue grows while the hit rate stays at about 0.95, so it is overloaded with cache reuse retained, not trapped. |
 | `kill_surge_sessions` | Trapped plus a kill at 3000 s. | |
 | `post_surge_low` / `post_surge_high` | Trapped with post-surge arrivals at 0.1 / 0.2 λref. 15 000 s for both. | The drain at 0.1 λref takes 2 to 3 hours, so these runs are longer. |
 
-Each run takes about 0.1 to 0.2 s: healthy 0.12, trapped 0.10, recovering 0.20, overloaded 0.20, kill 0.14, low 0.17, high 0.22.
+Each run takes about 0.1 to 0.3 s: healthy 0.13, trapped 0.13, recovering 0.28, overloaded 0.27, kill 0.16, low 0.19, high 0.24.
 
 ## Measured values (seeds 0 / 1 / 2)
 
 | Quantity | Value |
 |---|---|
-| Pre-trigger hit rate H0 | 0.952 / 0.951 / 0.953 |
-| Trapped final-window hit rate | 0.304 / 0.321 / 0.306 (W1: 0.312 / 0.326 / 0.316) |
-| Trapped final-window median TTFT | about 300 s. Goodput is 0 because ITL is above the SLO at saturation. |
-| Trapped departures over the final two windows, d / λref | 0.136 / 0.180 / 0.144. That is below the post-surge arrival rate of 0.5 λref, so the trap is degraded, not dead. |
-| Kill | At 3000 s (surge_end + 600 s). Median TTFT in the bin before the kill is about 177 s; in the kill bin, 10.7 / 9.4 / 3.6 s; from the next bin on, 1.2 s. Service is back within 60 to 120 s. The tested bound `KILL_RECOVERY_BOUND_S` is 300 s. |
-| 0.1 λref post-surge | Recovers in every seed. The last degraded bin is at 10 000 to 13 400 s over seeds 0 to 5, so 2 to 3 hours after the surge. |
-| 0.15 λref | Recovers, but only after 4 to 5.5 hours (checked over 30 000 s, seeds 0 to 5). |
-| 0.2 λref post-surge | Stays trapped: hit rate about 0.24, TTFT about 3 min, and departures roughly equal to arrivals (a stationary trap). Over 30 000 s, 5 of seeds 0 to 5 stay trapped throughout; seed 3 escapes at about 26 900 s. This is a slow escape from a stationary trap, not a backlog that is still draining. |
-| Threshold relation | 0.1 < d < 0.2 for each seed. This is priority (1), and it also mirrors the paper's 0.1 / 0.2 (priority (2)). d is below the paper's 0.20 to 0.31 band (priority (3) not met). |
+| Pre-trigger hit rate H0 | 0.954 / 0.948 / 0.952 |
+| Trapped final-window hit rate (W1 / W2) | 0.289 / 0.288, 0.297 / 0.295, 0.296 / 0.296 |
+| Trapped departures over the final two windows, d / λref | 0.163 / 0.187 / 0.179. That is below the post-surge arrival rate of 0.5 λref, so the trap is degraded, not dead. |
+| Trapped goodput (W1 / W2, sessions/h) | 81 / 27, 81 / 33, 90 / 60: 15 to 19 % of the healthy preset's goodput over the same windows (327 to 405/h). Departing sessions decode within the ITL SLO because most busy slots are prefilling; it is the slowdown limit that most of them miss. The paper's SGLang run kept 17 vs 138 sessions/h (about 12 %, §3.2). |
+| Trap onset | The hit rate falls 0.10 below H0 1 to 3 minutes before the surge ends; at surge end median TTFT is already 29 to 51 s (the paper: about 9 s at minute 25, §3.3). |
+| Left alone (40 020 s runs) | The last surge session leaves at about 27 000 s (seed 0), and the number of live base sessions keeps rising after that (2 009 to 2 870 at seed 0). The trap sustains itself without the surge cohort (tested for seeds 0 to 2). |
+| Kill | At 3000 s (surge_end + 600 s). Median TTFT is about 155 to 165 s in the bin before the kill and 1.2 to 2.3 s from the kill bin on. The tested bound `KILL_RECOVERY_BOUND_S` is 300 s. A kill at the end of the burst (2400 s), as in the paper, also recovers at once for seeds 0 to 2. |
+| 0.1 λref post-surge | Recovers in every seed. The last degraded bin is at about 9 500 s, so about 2 hours after the surge. |
+| 0.15 λref | Recovers for seeds 0 to 5; the last degraded bin is at 10 700 to 13 800 s. |
+| 0.2 λref post-surge | Near the edge. Over 30 000 s, seeds 0, 1 and 5 stay trapped throughout, seed 2 ends recovering, and seeds 3 and 4 escape at about 21 400 and 23 200 s. Within the 15 000 s `post_surge_high` run, seeds 0 to 2 are trapped. |
+| Threshold relation | 0.1 < d < 0.2 for each seed. This is priority (1), and it also mirrors the paper's 0.1 / 0.2 (priority (2)). d is below the paper's 0.20 to 0.31 band (priority (3) not met), more so in units of the measured overload rate (see "λref scale"). |
 
-In this model the measured d is lower than the arrival rate at which the trap stops draining, which lies between 0.15 and 0.2 λref. Under FIFO processor sharing, a growing population spreads call throughput over many partly finished sessions, so departures lag the call throughput. In the paper, d is at or above 0.2 while 0.2 λref stays trapped. That is a difference we do not reproduce.
+In this model the measured d is at or just below the arrival rate at which the trap stops draining, which lies between 0.15 and 0.2 λref. Under FIFO processor sharing, a growing population spreads call throughput over many partly finished sessions, so departures lag the call throughput. In the paper, d is at or above 0.2 while 0.2 λref stays trapped. That is a difference we do not fully reproduce.
 
 ## Deviations and limitations
 
-- **Kill timing.** The paper's real-system kill (§3.3) happened at the end of the burst (minute 25). Ours is at `surge_end + 600 s`, because the simulated trap takes about 10 minutes after the surge to set in: the hit rate drops below H0 - 0.10 only then. In this model class, killing the surge cohort helps only while the sessions left alive (pre-surge plus post-surge arrivals) fit under the cliff. A much later kill would leave the trap in place.
-- Short Poisson windows are noisy. For some seeds outside 0 to 2 (for example 5 and 7), the healthy tail's goodput / arrivals over one 20-minute window drops below 0.9. Departures lag arrivals in such a window; this is not a goodput failure, since the hit rate stays at 0.955 and TTFT at 1.2 s.
+- **Kill timing.** The paper's real-system kill (§3.3) happened at the end of the burst (minute 25). The `kill_surge_sessions` intervention kills at `surge_end + 600 s`; a kill at surge end also recovers here (see the table). In this model class, killing the surge cohort helps only while the sessions left alive (pre-surge plus post-surge arrivals) fit under the cliff. A much later kill would leave the trap in place.
+- **Trap onset is faster than the paper's.** The trap forms during the surge here (TTFT 29 to 51 s at surge end, against about 9 s in the paper).
+- **λref is analytic**, about 10 to 13 % below the measured overload rate (see "λref scale").
+- **No chunked-prefill interference.** Calls that are prefilling do not slow decode at all. In a real engine that mixes prefill and decode in one batch, prefill raises ITL, so trapped goodput here is likely higher than a real engine would show.
+- Short Poisson windows are noisy: sessions last 15 to 25 minutes, so in a single 20-minute window departures can differ from arrivals by about 20 %. The healthy regime test therefore checks goodput against departures in the final window and departures against arrivals from 1800 s to the end, rather than goodput against arrivals in one window.
 - No admission control, preemption or KV pinning of running requests. Prefill runs at a fixed per-slot rate, and decode slowdown is captured only through ITL.

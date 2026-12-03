@@ -53,10 +53,12 @@ _PRESETS = {
     # the warm-cache rate and the run ends while it is still draining.
     'recovering': replace(_TRAPPED, scenario='recovering', cache_capacity_tokens=1e9,
                           surge_end_s=3000.0),
-    # A step to 1.25 lambda_ref at surge_start_s that never ends, with a cache
-    # too large to thrash: overloaded with cache reuse retained.
+    # A step to 1.4 lambda_ref at surge_start_s that never ends, with a cache
+    # too large to thrash: overloaded with cache reuse retained. The analytic
+    # lambda_ref is 10-13 % below the measured overload rate, so 1.4 lambda_ref
+    # is about 1.25 times the measured rate (1.25 lambda_ref was too close).
     'overloaded': replace(_TRAPPED, scenario='overloaded', cache_capacity_tokens=1e9,
-                          surge_factor=2.5, post_surge_factor=2.5),
+                          surge_factor=2.8, post_surge_factor=2.8),
 }
 
 

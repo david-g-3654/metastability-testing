@@ -1,6 +1,6 @@
 # Trap classifier: labels a RunSeries healthy / recovering / overloaded / trapped
-# following the trapped-state rule of Lu et al. (arXiv 2611.02543, section 7.1, per
-# our reading from a summary). Pure logic over the RunSeries seam; never imports the
+# following the trapped-state rule of Lu et al. (arXiv 2611.02543, section 7.1).
+# Pure logic over the RunSeries seam; never imports the
 # simulator. The decision procedure and the provenance of every rule are in
 # docs/classifier.md.
 from dataclasses import dataclass

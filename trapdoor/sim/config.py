@@ -50,7 +50,7 @@ class SimConfig:
     num_slots: int = 32
     prefill_tokens_per_s: float = 3500.0
     itl_idle_s: float = 0.02
-    itl_full_s: float = 0.08
+    itl_full_s: float = 0.14
     itl_power: float = 3.0
     # Prefix cache: the shared prefix stays resident; private suffixes are
     # evicted tail-first, cache_block_tokens at a time, least recently used first.
@@ -149,9 +149,27 @@ class SimConfig:
                    + (mean_turns - 1) * self.context_growth_tokens) / self.prefill_tokens_per_s
         return prefill + mean_turns * self.output_tokens * itl
 
+    def warm_saturation_itl_s(self) -> float:
+        """ITL when a warm cache keeps every slot busy.
+
+        Only decoding calls set the ITL, and in a saturated warm system the share
+        of slots decoding equals decode time / total slot time of a mean session.
+        That share depends on the ITL itself, so iterate to the fixed point.
+        """
+        mean_turns = (self.turns_min + self.turns_max) / 2.0
+        prefill = self.warm_session_work_s(0.0)
+        itl = self.itl_full_s
+        for _ in range(200):
+            decode = mean_turns * self.output_tokens * itl
+            nxt = self.itl_s(int(round(self.num_slots * decode / (prefill + decode))))
+            if abs(nxt - itl) < 1e-12:
+                break
+            itl = nxt
+        return itl
+
     def warm_critical_rate_per_s(self) -> float:
-        """Session rate at which a warm cache keeps every slot busy at full-occupancy ITL."""
-        return self.num_slots / self.warm_session_work_s(self.itl_full_s)
+        """lambda_ref: session rate at which a warm cache keeps every slot busy."""
+        return self.num_slots / self.warm_session_work_s(self.warm_saturation_itl_s())
 
     def rate_segments(self) -> List[Tuple[float, float, float]]:
         """Piecewise-constant arrival schedule as (start, end, rate_per_s), covering [0, duration_s)."""

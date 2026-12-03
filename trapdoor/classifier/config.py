@@ -1,6 +1,6 @@
 # Classifier thresholds. Every number the classifier compares against lives here.
-# 'paper*' = per our reading of section 7.1 of arXiv 2611.02543 (Lu et al.) from a
-# summary, still to be re-checked verbatim. 'ours' = a choice this project made.
+# 'paper' = section 7.1 of arXiv 2611.02543 (Lu et al.), checked against the text.
+# 'ours' = a choice this project made.
 # See docs/classifier.md for the full provenance table.
 from dataclasses import dataclass
 from typing import Tuple
@@ -11,23 +11,23 @@ IMPROVEMENT_METRIC_NAMES = ('median_ttft_s', 'median_first_call_wait_s', 'never_
 
 @dataclass(frozen=True)
 class ClassifierConfig:
-    # paper*. Length in seconds of each evaluation window, tiled backwards from run end.
+    # paper. Length in seconds of each evaluation window, tiled backwards from run end.
     window_s: float = 1200.0
-    # paper*. A window is degraded when its median TTFT is strictly above this.
+    # paper. A window is degraded when its median TTFT is strictly above this.
     ttft_degraded_s: float = 5.0
-    # paper*. ... or its median first-call wait is strictly above this.
+    # paper. ... or its median first-call wait is strictly above this.
     first_call_wait_degraded_s: float = 300.0
-    # paper*. ... or its never-started fraction is at least this.
+    # paper. ... or its never-started fraction is at least this.
     never_started_degraded_fraction: float = 0.25
-    # paper* threshold, our operationalisation: a degraded run whose final window
+    # paper threshold, our operationalisation: a degraded run whose final window
     # improved by at least this fraction on every active metric is recovering.
     improvement_min_fraction: float = 0.25
     # ours. Metrics the improvement rule considers (WindowStats field names).
     improvement_metrics: Tuple[str, ...] = IMPROVEMENT_METRIC_NAMES
-    # paper* (absolute drop). Trapped needs the hit rate of both final windows to sit
+    # paper (absolute drop). Trapped needs the hit rate of both final windows to sit
     # at least this far below the pre-trigger hit rate.
     hit_rate_drop_min: float = 0.10
-    # paper*. Trapped needs the second-to-last window to end at least this long after the trigger.
+    # paper. Trapped needs the second-to-last window to end at least this long after the trigger.
     min_time_after_trigger_s: float = 2100.0
     # ours. Length of the pre-trigger window used for the baseline hit rate.
     baseline_window_s: float = 1200.0

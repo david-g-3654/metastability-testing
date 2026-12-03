@@ -132,7 +132,13 @@ def test_healthy(seed):
     assert not w1['degraded'] and not w2['degraded']
     tail = window(s, s.duration_s - WINDOW_S, s.duration_s)
     assert tail['hit_rate'] >= 0.85
-    assert tail['goodput_per_hour'] / tail['arrivals_per_hour'] >= 0.9
+    # Sessions last 15-20 minutes, so within one window departures need not
+    # match arrivals (seed to seed the ratio swings by about +-20 %). Check that
+    # sessions that finish are good, and that departures keep pace with
+    # arrivals over the whole post-warm-up run.
+    assert tail['goodput_per_hour'] / tail['departures_per_hour'] >= 0.95
+    steady = window(s, 1800.0, s.duration_s)
+    assert steady['departures_per_hour'] / steady['arrivals_per_hour'] >= 0.9
 
 
 @pytest.mark.parametrize('seed', SEEDS)
@@ -148,6 +154,13 @@ def test_trapped(seed):
     post_rate = s.offered_per_hour[-1]
     assert 0 < departures < post_rate
     assert w1['departures_per_hour'] > 0 and w2['departures_per_hour'] > 0
+    # Some sessions still meet both goodput SLOs, but far fewer than without
+    # the surge (the paper's SGLang run: 17 vs 138 sessions/h, section 3.2).
+    goodput = (w1['goodput_per_hour'] + w2['goodput_per_hour']) / 2.0
+    healthy = run('healthy', seed)
+    hw1, hw2 = final_windows(healthy)
+    healthy_goodput = (hw1['goodput_per_hour'] + hw2['goodput_per_hour']) / 2.0
+    assert 0 < goodput <= 0.5 * healthy_goodput
     after = [o for t, o in zip(s.t, s.offered_per_hour) if t >= s.surge_end_s]
     before = [o for t, o in zip(s.t, s.offered_per_hour) if t < s.surge_start_s]
     assert set(after) == set(before) and len(set(before)) == 1

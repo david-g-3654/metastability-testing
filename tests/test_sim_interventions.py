@@ -124,3 +124,57 @@ def test_trapped_departure_fraction_is_measured_on_the_trapped_tail():
     tail = window(s, s.duration_s - 2400.0, s.duration_s)
     assert trapped_departure_fraction(0) == pytest.approx(
         tail['departures_per_hour'] / s.reference_rate_per_hour)
+
+
+# -- no control: the trap sustains itself -----------------------------------------
+
+# Long enough for the last surge session to leave the trapped preset (about
+# 27000 s at seed 0) with time to spare; runs in under a second per seed.
+_LEFT_ALONE_DURATION_S = 40020.0
+
+
+def _left_alone(seed):
+    """The trapped preset run long, tracking surge departures and live base sessions."""
+    from dataclasses import replace
+
+    from trapdoor.sim import model as model_mod
+    from trapdoor.sim import scenario
+
+    cfg = replace(scenario('trapped', seed), duration_s=_LEFT_ALONE_DURATION_S)
+    m = model_mod._Model(cfg)
+    last_surge_departure = [None]
+    base_live = []  # live non-surge sessions at the end of each bin
+    on_call_done = m.on_call_done
+
+    def tracking_call_done(sid):
+        s = m.sessions.get(sid)
+        leaving = s is not None and s.in_surge and s.calls_done + 1 >= s.turns
+        on_call_done(sid)
+        if leaving:
+            last_surge_departure[0] = m.loop.now
+
+    sample = m.sample_working_set
+
+    def tracking_sample(i):
+        base_live.append(sum(1 for s in m.sessions.values() if not s.in_surge))
+        sample(i)
+
+    m.on_call_done = tracking_call_done
+    m.sample_working_set = tracking_sample
+    series = m.run()
+    surge_live_at_end = sum(1 for s in m.sessions.values() if s.in_surge)
+    return series, last_surge_departure[0], base_live, surge_live_at_end
+
+
+@pytest.mark.parametrize('seed', SEEDS)
+def test_trap_outlives_the_surge_sessions(seed):
+    # The paper's evidence that the trap is self-sustaining: left alone, base
+    # sessions keep accumulating after the last burst session has gone.
+    s, last, base_live, surge_live = _left_alone(seed)
+    assert surge_live == 0 and last is not None
+    at_last = base_live[int(last // s.bin_s)]
+    assert base_live[-1] > at_last
+    end_window = window(s, s.duration_s - 1200.0, s.duration_s)
+    assert end_window['hit_rate'] <= pre_trigger(s)['hit_rate'] - 0.10
+    ttfts = [x for samples in s.ttft_s[-20:] for x in samples]
+    assert statistics.median(ttfts) > 5.0

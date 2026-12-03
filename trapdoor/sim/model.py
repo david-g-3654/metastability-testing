@@ -1,7 +1,8 @@
 # The agent-session serving model: Poisson session arrivals, closed-loop
 # sessions with growing context, num_slots servers behind one FIFO call queue,
 # a partial-prefix cache with a hot shared prefix, and decode at an
-# inter-token latency that rises with busy slots. See docs/simulator.md.
+# inter-token latency that rises with the number of calls decoding (calls still
+# prefilling do not count). See docs/simulator.md.
 import random
 from collections import deque
 from typing import Deque, Dict, List, Set
@@ -53,6 +54,8 @@ class _Model:
         self.sessions = {}  # type: Dict[int, _Session]
         self.queue = deque()  # type: Deque[int]
         self.in_service = set()  # type: Set[int]
+        # When each in-service call finishes prefill and starts decoding.
+        self.decode_start = {}  # type: Dict[int, float]
         self.free_slots = cfg.num_slots
         self.next_sid = 0
         self.working_set = 0
@@ -124,8 +127,13 @@ class _Model:
         if not session.started:
             session.started = True
             rec.record_first_call_wait(now, now - session.arrival)
-        itl = cfg.itl_s(cfg.num_slots - self.free_slots)
+        # Batched decode speed depends on how many sequences are decoding, not on
+        # slots busy recomputing evicted prefixes. Counted once, at call start.
+        decode_start = self.decode_start
+        decoding = 1 + sum(1 for other in self.in_service if decode_start[other] <= now)
+        itl = cfg.itl_s(decoding)
         prefill = (private - cached_private) / cfg.prefill_tokens_per_s
+        decode_start[sid] = now + prefill
         first_token = now + prefill + itl
         killed_first = (self.kill_at is not None and session.in_surge
                         and now < self.kill_at <= first_token)
@@ -158,6 +166,7 @@ class _Model:
         cfg = self.cfg
         now = self.loop.now
         self.in_service.discard(sid)
+        self.decode_start.pop(sid, None)
         session.calls_done += 1
         if session.calls_done >= session.turns:
             self.working_set -= self.shared + session.private
@@ -191,6 +200,7 @@ class _Model:
                 self.rec.record_never_started(session.arrival)
             if sid in self.in_service:
                 self.in_service.discard(sid)
+                self.decode_start.pop(sid, None)
                 freed += 1
         sessions = self.sessions
         self.queue = deque(sid for sid in self.queue if sid in sessions)

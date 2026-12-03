@@ -9,10 +9,10 @@ imports the simulator, so a real-engine harness can feed it through the same
 seam.
 
 The trapped rule follows section 7.1 of Lu et al., *When Cache Pressure Becomes a
-Trap* (arXiv 2611.02543). **Our reading of section 7.1 comes from a summary, not
-the verbatim text; every rule marked "paper*" below must be re-checked against
-the paper.** Rules marked "ours" are choices this project made where the summary
-gives no definition.
+Trap* (arXiv 2611.02543). The rules and thresholds marked "paper" below have been
+checked against the text of section 7.1 (from a text extraction of the PDF, so
+the paper's figures and tables were not part of that check). Rules marked "ours"
+are choices this project made where the paper gives no definition.
 
 ```python
 from trapdoor.classifier import Classification, ClassifierConfig, Label, WindowStats, classify
@@ -22,17 +22,17 @@ from trapdoor.classifier import Classification, ClassifierConfig, Label, WindowS
 
 | Rule or threshold | Value | Source |
 |---|---|---|
-| Evaluation window length (`window_s`) | 1200 s | paper* |
-| Windows tiled backwards from run end; the final two decide | - | paper* (final two windows); tiling ours |
-| Degraded: median TTFT strictly above `ttft_degraded_s` | > 5 s | paper* |
-| Degraded: median first-call wait strictly above `first_call_wait_degraded_s` | > 300 s | paper* |
-| Degraded: never-started fraction at least `never_started_degraded_fraction` | >= 0.25 | paper* |
-| A window is degraded if any one criterion holds | - | paper* |
-| Recovering if both final windows degraded but improved by `improvement_min_fraction` | >= 0.25 | paper* threshold |
+| Evaluation window length (`window_s`) | 1200 s | paper |
+| Windows tiled backwards from run end; the final two decide | - | paper (final two windows); tiling ours |
+| Degraded: median TTFT strictly above `ttft_degraded_s` | > 5 s | paper |
+| Degraded: median first-call wait strictly above `first_call_wait_degraded_s` | > 300 s | paper |
+| Degraded: never-started fraction at least `never_started_degraded_fraction` | >= 0.25 | paper |
+| A window is degraded if any one criterion holds | - | paper |
+| Recovering if both final windows degraded but improved by `improvement_min_fraction` | >= 0.25 | paper threshold |
 | How "improved" is measured (`improvement_metrics`, relative drop, minimum over active metrics) | see below | ours |
-| Trapped: absolute hit-rate drop from pre-trigger, in both final windows (`hit_rate_drop_min`) | >= 0.10 | paper* |
-| Trapped: second-to-last window ends this long after the trigger (`min_time_after_trigger_s`) | >= 2100 s | paper* |
-| Overloaded: both degraded, not improving, cache reuse retained | - | paper* |
+| Trapped: absolute hit-rate drop from pre-trigger, in both final windows (`hit_rate_drop_min`) | >= 0.10 | paper |
+| Trapped: second-to-last window ends this long after the trigger (`min_time_after_trigger_s`) | >= 2100 s | paper |
+| Overloaded: both degraded, not improving, cache reuse retained | - | paper |
 | Pre-trigger baseline window (`baseline_window_s`) | 1200 s before the trigger | ours |
 | Healthy = neither final window degraded | - | ours |
 | Recovering when only the second-to-last window is degraded | - | ours (consistent with the paper's "improving run") |
@@ -87,9 +87,9 @@ raises `ZeroDivisionError`, `TypeError` or `StatisticsError` on empty windows.
 | no | no | - | HEALTHY | ours |
 | yes | no | - | RECOVERING | ours |
 | no | yes | - | OVERLOADED | ours |
-| yes | yes | improvement `>= improvement_min_fraction` | RECOVERING | paper* |
-| yes | yes | not improving; a trigger exists; `W1.end_s - surge_start_s >= min_time_after_trigger_s`; `H0`, `hit(W1)`, `hit(W2)` defined; `H0 - hit(W) >= hit_rate_drop_min` for both | TRAPPED | paper* |
-| yes | yes | not improving; drop below `hit_rate_drop_min` in either window | OVERLOADED (cache reuse retained) | paper* |
+| yes | yes | improvement `>= improvement_min_fraction` | RECOVERING | paper |
+| yes | yes | not improving; a trigger exists; `W1.end_s - surge_start_s >= min_time_after_trigger_s`; `H0`, `hit(W1)`, `hit(W2)` defined; `H0 - hit(W) >= hit_rate_drop_min` for both | TRAPPED | paper |
+| yes | yes | not improving; drop below `hit_rate_drop_min` in either window | OVERLOADED (cache reuse retained) | paper |
 | yes | yes | not improving; no trigger / windows end too early / a hit rate undefined | OVERLOADED (fallback) | ours |
 
 The reason string names which case applied: `cache reuse retained` for the
@@ -104,6 +104,30 @@ Strict comparisons (`>`) do not.
 These are end-state semantics: a run that degraded and fully recovered before
 the final two windows is HEALTHY.
 
+## Paper details not yet modelled
+
+Checking section 7.1 (and section 5) against the paper's text turned up four
+details that the classifier and simulator do not yet follow. None changes a
+label for the current presets, but each matters for later work:
+
+- **Shed and rejected sessions count as failed**, and the paper's completion
+  fraction covers all evaluated arrivals. Nothing here sheds or rejects yet; once
+  a gateway does, a shed session must count against completion (and should
+  count as never started), not drop out of the denominator.
+- **Warm-start sessions are excluded from session metrics.** The paper admits a
+  set of sessions at the start of each run and leaves them out. Our runs start
+  empty, so there is nothing to exclude, and the first 20 to 30 minutes are a
+  warm-up instead. A harness replaying real traces with a warm start must drop
+  those sessions before building a `RunSeries`.
+- **The improvement metric is unspecified.** The paper says only that the final
+  windows "improve by less than 25%". Which metrics count, and how, is our choice
+  (`improvement_metrics`, see above).
+- **Labels are judged against a no-surge control with the same arrival schedule**
+  (section 5). Our classifier instead compares a run with its own pre-trigger
+  window (`H0` over `baseline_window_s`), so it can label a single run. The
+  `healthy` preset is the matching no-surge control for `trapped` (same
+  workload and schedule without the surge) and can be used for that comparison.
+
 ## Configuration
 
 `ClassifierConfig` is a frozen dataclass; every threshold the classifier uses is
@@ -116,14 +140,14 @@ not positive; `ttft_degraded_s`, `first_call_wait_degraded_s` or
 
 | Field | Default | Source |
 |---|---|---|
-| `window_s` | 1200.0 | paper* |
-| `ttft_degraded_s` | 5.0 | paper* |
-| `first_call_wait_degraded_s` | 300.0 | paper* |
-| `never_started_degraded_fraction` | 0.25 | paper* |
-| `improvement_min_fraction` | 0.25 | paper* threshold, our operationalisation |
-| `improvement_metrics` | `('median_ttft_s', 'median_first_call_wait_s', 'never_started_fraction')` | ours |
-| `hit_rate_drop_min` | 0.10 | paper* (absolute drop) |
-| `min_time_after_trigger_s` | 2100.0 | paper* |
+| `window_s` | 1200.0 | paper |
+| `ttft_degraded_s` | 5.0 | paper |
+| `first_call_wait_degraded_s` | 300.0 | paper |
+| `never_started_degraded_fraction` | 0.25 | paper |
+| `improvement_min_fraction` | 0.25 | paper threshold, our operationalisation |
+| `improvement_metrics` | `('median_ttft_s', 'median_first_call_wait_s', 'never_started_fraction')` | ours (the paper does not say which metric "improves") |
+| `hit_rate_drop_min` | 0.10 | paper (absolute drop) |
+| `min_time_after_trigger_s` | 2100.0 | paper |
 | `baseline_window_s` | 1200.0 | ours |
 
 ## Example

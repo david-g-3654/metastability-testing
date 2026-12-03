@@ -33,8 +33,10 @@ describe the model's presets, not any real system.
 ## Recorded 50-seed run
 
 - Command: `python3 -m trapdoor sweep --seeds 50`
-- Date: 2026-12-03 (03:51 UTC), Python 3.9.6, macOS laptop, default `ClassifierConfig`
-- Run time: 29.7 s wall clock for all 200 runs
+- Date: 2026-12-03 (04:16 UTC), Python 3.9.6, macOS laptop, default `ClassifierConfig`;
+  re-run after the decode-count ITL change and the `overloaded` preset's move to 1.4 λref
+  (the table is unchanged from the earlier run)
+- Run time: 42.1 s wall clock for all 200 runs
 - Exit status: 0
 
 ```

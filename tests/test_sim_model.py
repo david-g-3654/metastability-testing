@@ -168,7 +168,42 @@ def test_warm_critical_rate_formula():
                     itl_full_s=0.1, num_slots=4)
     work = (1000 + 2 * 500) / 500.0 + 3 * 10 * 0.1
     assert cfg.warm_session_work_s(0.1) == pytest.approx(work)
-    assert cfg.warm_critical_rate_per_s() == pytest.approx(4 / work)
+    # At warm saturation only the decoding share of slots sets the ITL, and
+    # that share depends on the ITL: the result is a fixed point.
+    itl = cfg.warm_saturation_itl_s()
+    decode = 3 * 10 * itl
+    share = decode / (cfg.warm_session_work_s(0.0) + decode)
+    assert itl == pytest.approx(cfg.itl_s(int(round(cfg.num_slots * share))))
+    assert cfg.itl_idle_s <= itl < cfg.itl_full_s
+    assert cfg.warm_critical_rate_per_s() == pytest.approx(4 / cfg.warm_session_work_s(itl))
+
+
+def _itl_ok_of_second_session(second_arrival_s):
+    """Two one-call sessions on two slots; the ITL-ok fraction of the second."""
+    cfg = replace(scenario('healthy', 0), num_slots=2, turns_min=1, turns_max=1,
+                  duration_s=600.0)
+    assert cfg.itl_s(1) <= cfg.itl_slo_s < cfg.itl_s(2)
+    m = model_mod._Model(cfg)
+    m.schedule_next_arrival = lambda: None
+    done = []
+    record = m.rec.record_departure
+    m.rec.record_departure = lambda t, sd, ok: (done.append((t, ok)), record(t, sd, ok))
+    m.loop.schedule(0.0, m.on_arrival)
+    m.loop.schedule(second_arrival_s, m.on_arrival)
+    m.run()
+    assert len(done) == 2
+    return sorted(done)[-1][1], cfg  # the second session finishes last
+
+
+def test_itl_counts_decoding_calls_not_prefilling_ones():
+    cfg = replace(scenario('healthy', 0), num_slots=2)
+    prefill = cfg.initial_context_tokens / cfg.prefill_tokens_per_s
+    # Second call starts while the first is still prefilling: it decodes alone.
+    ok, _ = _itl_ok_of_second_session(0.5 * prefill)
+    assert ok == 1.0
+    # Second call starts while the first is decoding: two decoders, ITL over the SLO.
+    ok, _ = _itl_ok_of_second_session(prefill + 0.1)
+    assert ok == 0.0
 
 
 def _single_session(cfg):
@@ -201,7 +236,7 @@ def test_single_uncontended_session_is_good_with_expected_hits_and_samples():
     assert sum(m.rec.cached_tokens) == sum(cached)
     ttfts = [x for b in s.ttft_s for x in b]
     assert len(ttfts) == 20
-    assert ttfts[0] == pytest.approx(I / cfg.prefill_tokens_per_s + cfg.itl_idle_s)
+    assert ttfts[0] == pytest.approx(I / cfg.prefill_tokens_per_s + cfg.itl_s(1))
     assert [x for b in s.first_call_wait_s for x in b] == [0.0]
     assert _count(s.goodput_per_hour, cfg.bin_s) == _count(s.departures_per_hour, cfg.bin_s) == 1
     assert sum(s.never_started_per_hour) == 0
