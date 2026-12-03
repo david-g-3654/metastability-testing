@@ -23,8 +23,21 @@ for that failure. See `TRAPDOOR.md` for the full blueprint.
 - **Seed sweep** (`trapdoor/sweep.py`): label counts and the probability of
   being trapped, with a 95% Wilson interval, per preset over many seeds. The
   recorded 50-seed run is in [docs/sweep.md](docs/sweep.md).
+- **Surge-by-load map** (`trapdoor/surge_map.py`): the post-surge arrival
+  experiment of section 5.2 of the paper, over surge sizes from +25 % to
+  +300 %, each run judged against a no-surge control. Protocol, recorded run and
+  comparison with the paper: [docs/surge_map.md](docs/surge_map.md).
 - The simulator and classifier are joined only by `trapdoor/series.py`
   (`RunSeries`, `Label`), so a real-engine harness can feed the classifier later.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/surge_map_dark.svg">
+  <img alt="Heatmap of seeds trapped by a ten-minute surge in the simulator, by surge size and post-surge arrival rate. Surges up to +100 % never trap; a +300 % surge traps from 0.2 lambda_ref up; at 0.9 the no-surge controls fail too." src="docs/img/surge_map_light.svg">
+</picture>
+
+Where a ten-minute surge traps the simulated deployment (seeds of 3, against a
+no-surge control). Uncalibrated simulator, not a measurement; see
+[docs/surge_map.md](docs/surge_map.md).
 
 Not in this slice: the detector/exporter, the Go gateway, replay of real-engine
 traces, and Grafana dashboards.
@@ -38,6 +51,7 @@ python3 -m trapdoor run --scenario recovering --seed 1 --json
 python3 -m trapdoor sweep --seeds 10 --scenario trapped --scenario healthy
 python3 -m trapdoor sweep            # all presets, seeds 0..49
 python3 -m trapdoor cohort           # trapped goodput against a no-surge control
+python3 -m trapdoor surge-map        # where a surge traps, by surge size and post-surge rate
 ```
 
 `run` prints the label, the reason, the statistics of the final two windows,

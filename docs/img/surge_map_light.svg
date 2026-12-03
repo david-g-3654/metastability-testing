@@ -1,0 +1,214 @@
+<svg xmlns='http://www.w3.org/2000/svg' width='690' height='440' viewBox='0 0 690 440' font-family='-apple-system, BlinkMacSystemFont, Segoe UI, Helvetica, Arial, sans-serif'>
+<title>Surge-by-load trap map: seeds (of 3) trapped by a ten-minute surge, by surge size and post-surge arrival rate</title>
+<defs><pattern id='hatch' width='6' height='6' patternUnits='userSpaceOnUse' patternTransform='rotate(45)'><rect width='6' height='6' fill='#efefef'/><line x1='0' y1='0' x2='0' y2='6' stroke='#c2c2c2' stroke-width='2'/></pattern></defs>
+<rect width='100%' height='100%' fill='#ffffff'/>
+<text x='24' y='32' font-size='16' font-weight='600' fill='#191919'>Where a ten-minute surge traps the simulated deployment</text>
+<text x='24' y='54' font-size='12' fill='#666666'>Seeds (of 3) trapped by the surge, against a no-surge control with the same schedule.</text>
+<text x='24' y='72' font-size='12' fill='#666666'>Protocol of arXiv 2611.02543 section 5.2, after a 30-minute warm-up. Uncalibrated simulator, not a measurement.</text>
+<text x='24' y='102' font-size='11' fill='#666666'>Surge</text>
+<text x='82' y='136' font-size='12' text-anchor='end' fill='#666666'>+300%</text>
+<text x='82' y='178' font-size='12' text-anchor='end' fill='#666666'>+200%</text>
+<text x='82' y='220' font-size='12' text-anchor='end' fill='#666666'>+100%</text>
+<text x='82' y='262' font-size='12' text-anchor='end' fill='#666666'>+50%</text>
+<text x='82' y='304' font-size='12' text-anchor='end' fill='#666666'>+25%</text>
+<g><title>+300% surge, post-surge 0.1 lambda_ref: 0 of 3 seeds trapped by the surge. Runs: 2 healthy, 1 recovering. Controls: 3 healthy.</title>
+<rect x='92.5' y='112.5' width='61' height='39' rx='4' fill='none' stroke='#e7e7e7' stroke-width='1'/>
+<text x='123' y='136' font-size='12' text-anchor='middle' fill='#666666'>0/3</text>
+</g>
+<g><title>+300% surge, post-surge 0.2 lambda_ref: 2 of 3 seeds trapped by the surge. Runs: 1 recovering, 2 trapped. Controls: 3 healthy.</title>
+<rect x='156' y='112' width='62' height='40' rx='4' fill='#2370cd'/>
+<text x='187' y='136' font-size='12' font-weight='600' text-anchor='middle' fill='#ffffff'>2/3</text>
+</g>
+<g><title>+300% surge, post-surge 0.3 lambda_ref: 3 of 3 seeds trapped by the surge. Runs: 3 trapped. Controls: 3 healthy.</title>
+<rect x='220' y='112' width='62' height='40' rx='4' fill='#0e3d7e'/>
+<text x='251' y='136' font-size='12' font-weight='600' text-anchor='middle' fill='#ffffff'>3/3</text>
+</g>
+<g><title>+300% surge, post-surge 0.4 lambda_ref: 3 of 3 seeds trapped by the surge. Runs: 3 trapped. Controls: 3 healthy.</title>
+<rect x='284' y='112' width='62' height='40' rx='4' fill='#0e3d7e'/>
+<text x='315' y='136' font-size='12' font-weight='600' text-anchor='middle' fill='#ffffff'>3/3</text>
+</g>
+<g><title>+300% surge, post-surge 0.5 lambda_ref: 3 of 3 seeds trapped by the surge. Runs: 3 trapped. Controls: 3 healthy.</title>
+<rect x='348' y='112' width='62' height='40' rx='4' fill='#0e3d7e'/>
+<text x='379' y='136' font-size='12' font-weight='600' text-anchor='middle' fill='#ffffff'>3/3</text>
+</g>
+<g><title>+300% surge, post-surge 0.6 lambda_ref: 3 of 3 seeds trapped by the surge. Runs: 3 trapped. Controls: 3 healthy.</title>
+<rect x='412' y='112' width='62' height='40' rx='4' fill='#0e3d7e'/>
+<text x='443' y='136' font-size='12' font-weight='600' text-anchor='middle' fill='#ffffff'>3/3</text>
+</g>
+<g><title>+300% surge, post-surge 0.7 lambda_ref: 3 of 3 seeds trapped by the surge. Runs: 3 trapped. Controls: 3 healthy.</title>
+<rect x='476' y='112' width='62' height='40' rx='4' fill='#0e3d7e'/>
+<text x='507' y='136' font-size='12' font-weight='600' text-anchor='middle' fill='#ffffff'>3/3</text>
+</g>
+<g><title>+300% surge, post-surge 0.8 lambda_ref: 3 of 3 seeds trapped by the surge. Runs: 3 trapped. Controls: 3 healthy.</title>
+<rect x='540' y='112' width='62' height='40' rx='4' fill='#0e3d7e'/>
+<text x='571' y='136' font-size='12' font-weight='600' text-anchor='middle' fill='#ffffff'>3/3</text>
+</g>
+<g><title>+300% surge, post-surge 0.9 lambda_ref: 0 of 3 seeds trapped by the surge. Runs: 3 trapped. Controls: 3 trapped.</title>
+<rect x='604' y='112' width='62' height='40' rx='4' fill='url(#hatch)'/>
+<text x='635' y='136' font-size='11' text-anchor='middle' fill='#191919'>control</text>
+</g>
+<g><title>+200% surge, post-surge 0.1 lambda_ref: 0 of 3 seeds trapped by the surge. Runs: 3 healthy. Controls: 3 healthy.</title>
+<rect x='92.5' y='154.5' width='61' height='39' rx='4' fill='none' stroke='#e7e7e7' stroke-width='1'/>
+<text x='123' y='178' font-size='12' text-anchor='middle' fill='#666666'>0/3</text>
+</g>
+<g><title>+200% surge, post-surge 0.2 lambda_ref: 0 of 3 seeds trapped by the surge. Runs: 3 healthy. Controls: 3 healthy.</title>
+<rect x='156.5' y='154.5' width='61' height='39' rx='4' fill='none' stroke='#e7e7e7' stroke-width='1'/>
+<text x='187' y='178' font-size='12' text-anchor='middle' fill='#666666'>0/3</text>
+</g>
+<g><title>+200% surge, post-surge 0.3 lambda_ref: 0 of 3 seeds trapped by the surge. Runs: 3 healthy. Controls: 3 healthy.</title>
+<rect x='220.5' y='154.5' width='61' height='39' rx='4' fill='none' stroke='#e7e7e7' stroke-width='1'/>
+<text x='251' y='178' font-size='12' text-anchor='middle' fill='#666666'>0/3</text>
+</g>
+<g><title>+200% surge, post-surge 0.4 lambda_ref: 0 of 3 seeds trapped by the surge. Runs: 3 healthy. Controls: 3 healthy.</title>
+<rect x='284.5' y='154.5' width='61' height='39' rx='4' fill='none' stroke='#e7e7e7' stroke-width='1'/>
+<text x='315' y='178' font-size='12' text-anchor='middle' fill='#666666'>0/3</text>
+</g>
+<g><title>+200% surge, post-surge 0.5 lambda_ref: 0 of 3 seeds trapped by the surge. Runs: 3 healthy. Controls: 3 healthy.</title>
+<rect x='348.5' y='154.5' width='61' height='39' rx='4' fill='none' stroke='#e7e7e7' stroke-width='1'/>
+<text x='379' y='178' font-size='12' text-anchor='middle' fill='#666666'>0/3</text>
+</g>
+<g><title>+200% surge, post-surge 0.6 lambda_ref: 0 of 3 seeds trapped by the surge. Runs: 3 healthy. Controls: 3 healthy.</title>
+<rect x='412.5' y='154.5' width='61' height='39' rx='4' fill='none' stroke='#e7e7e7' stroke-width='1'/>
+<text x='443' y='178' font-size='12' text-anchor='middle' fill='#666666'>0/3</text>
+</g>
+<g><title>+200% surge, post-surge 0.7 lambda_ref: 2 of 3 seeds trapped by the surge. Runs: 1 healthy, 2 trapped. Controls: 3 healthy.</title>
+<rect x='476' y='154' width='62' height='40' rx='4' fill='#2370cd'/>
+<text x='507' y='178' font-size='12' font-weight='600' text-anchor='middle' fill='#ffffff'>2/3</text>
+</g>
+<g><title>+200% surge, post-surge 0.8 lambda_ref: 2 of 3 seeds trapped by the surge. Runs: 1 healthy, 2 trapped. Controls: 3 healthy.</title>
+<rect x='540' y='154' width='62' height='40' rx='4' fill='#2370cd'/>
+<text x='571' y='178' font-size='12' font-weight='600' text-anchor='middle' fill='#ffffff'>2/3</text>
+</g>
+<g><title>+200% surge, post-surge 0.9 lambda_ref: 0 of 3 seeds trapped by the surge. Runs: 3 trapped. Controls: 3 trapped.</title>
+<rect x='604' y='154' width='62' height='40' rx='4' fill='url(#hatch)'/>
+<text x='635' y='178' font-size='11' text-anchor='middle' fill='#191919'>control</text>
+</g>
+<g><title>+100% surge, post-surge 0.1 lambda_ref: 0 of 3 seeds trapped by the surge. Runs: 3 healthy. Controls: 3 healthy.</title>
+<rect x='92.5' y='196.5' width='61' height='39' rx='4' fill='none' stroke='#e7e7e7' stroke-width='1'/>
+<text x='123' y='220' font-size='12' text-anchor='middle' fill='#666666'>0/3</text>
+</g>
+<g><title>+100% surge, post-surge 0.2 lambda_ref: 0 of 3 seeds trapped by the surge. Runs: 3 healthy. Controls: 3 healthy.</title>
+<rect x='156.5' y='196.5' width='61' height='39' rx='4' fill='none' stroke='#e7e7e7' stroke-width='1'/>
+<text x='187' y='220' font-size='12' text-anchor='middle' fill='#666666'>0/3</text>
+</g>
+<g><title>+100% surge, post-surge 0.3 lambda_ref: 0 of 3 seeds trapped by the surge. Runs: 3 healthy. Controls: 3 healthy.</title>
+<rect x='220.5' y='196.5' width='61' height='39' rx='4' fill='none' stroke='#e7e7e7' stroke-width='1'/>
+<text x='251' y='220' font-size='12' text-anchor='middle' fill='#666666'>0/3</text>
+</g>
+<g><title>+100% surge, post-surge 0.4 lambda_ref: 0 of 3 seeds trapped by the surge. Runs: 3 healthy. Controls: 3 healthy.</title>
+<rect x='284.5' y='196.5' width='61' height='39' rx='4' fill='none' stroke='#e7e7e7' stroke-width='1'/>
+<text x='315' y='220' font-size='12' text-anchor='middle' fill='#666666'>0/3</text>
+</g>
+<g><title>+100% surge, post-surge 0.5 lambda_ref: 0 of 3 seeds trapped by the surge. Runs: 3 healthy. Controls: 3 healthy.</title>
+<rect x='348.5' y='196.5' width='61' height='39' rx='4' fill='none' stroke='#e7e7e7' stroke-width='1'/>
+<text x='379' y='220' font-size='12' text-anchor='middle' fill='#666666'>0/3</text>
+</g>
+<g><title>+100% surge, post-surge 0.6 lambda_ref: 0 of 3 seeds trapped by the surge. Runs: 3 healthy. Controls: 3 healthy.</title>
+<rect x='412.5' y='196.5' width='61' height='39' rx='4' fill='none' stroke='#e7e7e7' stroke-width='1'/>
+<text x='443' y='220' font-size='12' text-anchor='middle' fill='#666666'>0/3</text>
+</g>
+<g><title>+100% surge, post-surge 0.7 lambda_ref: 0 of 3 seeds trapped by the surge. Runs: 3 healthy. Controls: 3 healthy.</title>
+<rect x='476.5' y='196.5' width='61' height='39' rx='4' fill='none' stroke='#e7e7e7' stroke-width='1'/>
+<text x='507' y='220' font-size='12' text-anchor='middle' fill='#666666'>0/3</text>
+</g>
+<g><title>+100% surge, post-surge 0.8 lambda_ref: 0 of 3 seeds trapped by the surge. Runs: 3 healthy. Controls: 3 healthy.</title>
+<rect x='540.5' y='196.5' width='61' height='39' rx='4' fill='none' stroke='#e7e7e7' stroke-width='1'/>
+<text x='571' y='220' font-size='12' text-anchor='middle' fill='#666666'>0/3</text>
+</g>
+<g><title>+100% surge, post-surge 0.9 lambda_ref: 0 of 3 seeds trapped by the surge. Runs: 3 trapped. Controls: 3 trapped.</title>
+<rect x='604' y='196' width='62' height='40' rx='4' fill='url(#hatch)'/>
+<text x='635' y='220' font-size='11' text-anchor='middle' fill='#191919'>control</text>
+</g>
+<g><title>+50% surge, post-surge 0.1 lambda_ref: 0 of 3 seeds trapped by the surge. Runs: 3 healthy. Controls: 3 healthy.</title>
+<rect x='92.5' y='238.5' width='61' height='39' rx='4' fill='none' stroke='#e7e7e7' stroke-width='1'/>
+<text x='123' y='262' font-size='12' text-anchor='middle' fill='#666666'>0/3</text>
+</g>
+<g><title>+50% surge, post-surge 0.2 lambda_ref: 0 of 3 seeds trapped by the surge. Runs: 3 healthy. Controls: 3 healthy.</title>
+<rect x='156.5' y='238.5' width='61' height='39' rx='4' fill='none' stroke='#e7e7e7' stroke-width='1'/>
+<text x='187' y='262' font-size='12' text-anchor='middle' fill='#666666'>0/3</text>
+</g>
+<g><title>+50% surge, post-surge 0.3 lambda_ref: 0 of 3 seeds trapped by the surge. Runs: 3 healthy. Controls: 3 healthy.</title>
+<rect x='220.5' y='238.5' width='61' height='39' rx='4' fill='none' stroke='#e7e7e7' stroke-width='1'/>
+<text x='251' y='262' font-size='12' text-anchor='middle' fill='#666666'>0/3</text>
+</g>
+<g><title>+50% surge, post-surge 0.4 lambda_ref: 0 of 3 seeds trapped by the surge. Runs: 3 healthy. Controls: 3 healthy.</title>
+<rect x='284.5' y='238.5' width='61' height='39' rx='4' fill='none' stroke='#e7e7e7' stroke-width='1'/>
+<text x='315' y='262' font-size='12' text-anchor='middle' fill='#666666'>0/3</text>
+</g>
+<g><title>+50% surge, post-surge 0.5 lambda_ref: 0 of 3 seeds trapped by the surge. Runs: 3 healthy. Controls: 3 healthy.</title>
+<rect x='348.5' y='238.5' width='61' height='39' rx='4' fill='none' stroke='#e7e7e7' stroke-width='1'/>
+<text x='379' y='262' font-size='12' text-anchor='middle' fill='#666666'>0/3</text>
+</g>
+<g><title>+50% surge, post-surge 0.6 lambda_ref: 0 of 3 seeds trapped by the surge. Runs: 3 healthy. Controls: 3 healthy.</title>
+<rect x='412.5' y='238.5' width='61' height='39' rx='4' fill='none' stroke='#e7e7e7' stroke-width='1'/>
+<text x='443' y='262' font-size='12' text-anchor='middle' fill='#666666'>0/3</text>
+</g>
+<g><title>+50% surge, post-surge 0.7 lambda_ref: 0 of 3 seeds trapped by the surge. Runs: 3 healthy. Controls: 3 healthy.</title>
+<rect x='476.5' y='238.5' width='61' height='39' rx='4' fill='none' stroke='#e7e7e7' stroke-width='1'/>
+<text x='507' y='262' font-size='12' text-anchor='middle' fill='#666666'>0/3</text>
+</g>
+<g><title>+50% surge, post-surge 0.8 lambda_ref: 0 of 3 seeds trapped by the surge. Runs: 3 healthy. Controls: 3 healthy.</title>
+<rect x='540.5' y='238.5' width='61' height='39' rx='4' fill='none' stroke='#e7e7e7' stroke-width='1'/>
+<text x='571' y='262' font-size='12' text-anchor='middle' fill='#666666'>0/3</text>
+</g>
+<g><title>+50% surge, post-surge 0.9 lambda_ref: 0 of 3 seeds trapped by the surge. Runs: 1 overloaded, 2 trapped. Controls: 3 trapped.</title>
+<rect x='604' y='238' width='62' height='40' rx='4' fill='url(#hatch)'/>
+<text x='635' y='262' font-size='11' text-anchor='middle' fill='#191919'>control</text>
+</g>
+<g><title>+25% surge, post-surge 0.1 lambda_ref: 0 of 3 seeds trapped by the surge. Runs: 3 healthy. Controls: 3 healthy.</title>
+<rect x='92.5' y='280.5' width='61' height='39' rx='4' fill='none' stroke='#e7e7e7' stroke-width='1'/>
+<text x='123' y='304' font-size='12' text-anchor='middle' fill='#666666'>0/3</text>
+</g>
+<g><title>+25% surge, post-surge 0.2 lambda_ref: 0 of 3 seeds trapped by the surge. Runs: 3 healthy. Controls: 3 healthy.</title>
+<rect x='156.5' y='280.5' width='61' height='39' rx='4' fill='none' stroke='#e7e7e7' stroke-width='1'/>
+<text x='187' y='304' font-size='12' text-anchor='middle' fill='#666666'>0/3</text>
+</g>
+<g><title>+25% surge, post-surge 0.3 lambda_ref: 0 of 3 seeds trapped by the surge. Runs: 3 healthy. Controls: 3 healthy.</title>
+<rect x='220.5' y='280.5' width='61' height='39' rx='4' fill='none' stroke='#e7e7e7' stroke-width='1'/>
+<text x='251' y='304' font-size='12' text-anchor='middle' fill='#666666'>0/3</text>
+</g>
+<g><title>+25% surge, post-surge 0.4 lambda_ref: 0 of 3 seeds trapped by the surge. Runs: 3 healthy. Controls: 3 healthy.</title>
+<rect x='284.5' y='280.5' width='61' height='39' rx='4' fill='none' stroke='#e7e7e7' stroke-width='1'/>
+<text x='315' y='304' font-size='12' text-anchor='middle' fill='#666666'>0/3</text>
+</g>
+<g><title>+25% surge, post-surge 0.5 lambda_ref: 0 of 3 seeds trapped by the surge. Runs: 3 healthy. Controls: 3 healthy.</title>
+<rect x='348.5' y='280.5' width='61' height='39' rx='4' fill='none' stroke='#e7e7e7' stroke-width='1'/>
+<text x='379' y='304' font-size='12' text-anchor='middle' fill='#666666'>0/3</text>
+</g>
+<g><title>+25% surge, post-surge 0.6 lambda_ref: 0 of 3 seeds trapped by the surge. Runs: 3 healthy. Controls: 3 healthy.</title>
+<rect x='412.5' y='280.5' width='61' height='39' rx='4' fill='none' stroke='#e7e7e7' stroke-width='1'/>
+<text x='443' y='304' font-size='12' text-anchor='middle' fill='#666666'>0/3</text>
+</g>
+<g><title>+25% surge, post-surge 0.7 lambda_ref: 0 of 3 seeds trapped by the surge. Runs: 3 healthy. Controls: 3 healthy.</title>
+<rect x='476.5' y='280.5' width='61' height='39' rx='4' fill='none' stroke='#e7e7e7' stroke-width='1'/>
+<text x='507' y='304' font-size='12' text-anchor='middle' fill='#666666'>0/3</text>
+</g>
+<g><title>+25% surge, post-surge 0.8 lambda_ref: 0 of 3 seeds trapped by the surge. Runs: 3 healthy. Controls: 3 healthy.</title>
+<rect x='540.5' y='280.5' width='61' height='39' rx='4' fill='none' stroke='#e7e7e7' stroke-width='1'/>
+<text x='571' y='304' font-size='12' text-anchor='middle' fill='#666666'>0/3</text>
+</g>
+<g><title>+25% surge, post-surge 0.9 lambda_ref: 0 of 3 seeds trapped by the surge. Runs: 1 healthy, 1 overloaded, 1 trapped. Controls: 3 trapped.</title>
+<rect x='604' y='280' width='62' height='40' rx='4' fill='url(#hatch)'/>
+<text x='635' y='304' font-size='11' text-anchor='middle' fill='#191919'>control</text>
+</g>
+<text x='123' y='338' font-size='12' text-anchor='middle' fill='#666666'>0.1</text>
+<text x='187' y='338' font-size='12' text-anchor='middle' fill='#666666'>0.2</text>
+<text x='251' y='338' font-size='12' text-anchor='middle' fill='#666666'>0.3</text>
+<text x='315' y='338' font-size='12' text-anchor='middle' fill='#666666'>0.4</text>
+<text x='379' y='338' font-size='12' text-anchor='middle' fill='#666666'>0.5</text>
+<text x='443' y='338' font-size='12' text-anchor='middle' fill='#666666'>0.6</text>
+<text x='507' y='338' font-size='12' text-anchor='middle' fill='#666666'>0.7</text>
+<text x='571' y='338' font-size='12' text-anchor='middle' fill='#666666'>0.8</text>
+<text x='635' y='338' font-size='12' text-anchor='middle' fill='#666666'>0.9</text>
+<text x='379' y='358' font-size='11' text-anchor='middle' fill='#666666'>Post-surge arrival rate (fraction of the reference overload rate, λref); pre-surge rate 0.5</text>
+<rect x='92.5' y='386.5' width='15' height='15' rx='3' fill='none' stroke='#e7e7e7'/>
+<text x='114' y='398' font-size='11' fill='#666666'>0 seeds</text>
+<rect x='181' y='386' width='16' height='16' rx='3' fill='#84b9f3'/>
+<text x='203' y='398' font-size='11' fill='#666666'>1</text>
+<rect x='228' y='386' width='16' height='16' rx='3' fill='#2370cd'/>
+<text x='250' y='398' font-size='11' fill='#666666'>2</text>
+<rect x='275' y='386' width='16' height='16' rx='3' fill='#0e3d7e'/>
+<text x='297' y='398' font-size='11' fill='#666666'>3 seeds trapped</text>
+<rect x='420' y='386' width='16' height='16' rx='3' fill='url(#hatch)'/>
+<text x='442' y='398' font-size='11' fill='#666666'>control not healthy (not the surge alone)</text>
+</svg>

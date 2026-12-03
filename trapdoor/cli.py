@@ -9,6 +9,9 @@ from typing import Callable, Optional, Sequence, Tuple
 
 from trapdoor.classifier import Classification, WindowStats, classify
 from trapdoor.series import RunSeries, cohort_counts
+from trapdoor.surge_map import (DEFAULT_POST_FRACTIONS, DEFAULT_SEEDS, DEFAULT_SURGES, MapRunner,
+                                default_map_runner, format_grid, run_surge_map)
+from trapdoor.surge_map import to_json as map_to_json
 from trapdoor.sweep import (DEFAULT_SCENARIOS, Runner, default_runner, format_table, run_sweep,
                             to_json)
 
@@ -22,6 +25,13 @@ COHORT_FINISHED_MIN = 0.99
 
 _WINDOW_FIELDS = ('median_ttft_s', 'median_first_call_wait_s', 'never_started_fraction',
                   'hit_rate', 'arrivals_per_hour', 'departures_per_hour', 'goodput_per_hour')
+
+
+def _positive_float(text: str) -> float:
+    value = float(text)
+    if not value > 0:
+        raise argparse.ArgumentTypeError('must be positive, got %s' % text)
+    return value
 
 
 def _positive_int(text: str) -> int:
@@ -58,6 +68,17 @@ def _build_parser() -> argparse.ArgumentParser:
                         help='run length in seconds for the run and its control, long enough '
                              'for the cohort to finish (default %.0f)' % DEFAULT_COHORT_DURATION_S)
     cohort.add_argument('--json', action='store_true', help='print one JSON object instead of text')
+    smap = sub.add_parser(
+        'surge-map', help='trap map over surge size and post-surge rate (paper section 5.2)')
+    smap.add_argument('--seeds', type=_positive_int, default=DEFAULT_SEEDS,
+                      help='seeds per cell, run as 0..N-1 (default %d)' % DEFAULT_SEEDS)
+    smap.add_argument('--surge', type=_positive_float, action='append', default=None,
+                      help='extra load during the surge, 1.0 = +100%%; repeatable '
+                           '(default %s)' % ' '.join('%g' % s for s in DEFAULT_SURGES))
+    smap.add_argument('--post', type=_positive_float, action='append', default=None,
+                      help='post-surge rate as a fraction of lambda_ref; repeatable '
+                           '(default 0.1 to 0.9 in steps of 0.1)')
+    smap.add_argument('--json', action='store_true', help='print one JSON object instead of text')
     return parser
 
 
@@ -207,8 +228,24 @@ def _cohort(args: argparse.Namespace, cohort_runner: CohortRunner) -> int:
     return 0
 
 
+def _surge_map(args: argparse.Namespace, map_runner: MapRunner) -> int:
+    surges = tuple(args.surge) if args.surge else DEFAULT_SURGES
+    posts = tuple(args.post) if args.post else DEFAULT_POST_FRACTIONS
+    try:
+        cells = run_surge_map(args.seeds, surges, posts, map_runner)
+    except ValueError as exc:
+        print('error: %s' % exc, file=sys.stderr)
+        return 2
+    if args.json:
+        print(json.dumps(map_to_json(args.seeds, cells), sort_keys=True))
+    else:
+        print(format_grid(args.seeds, cells))
+    return 0
+
+
 def main(argv: Optional[Sequence[str]] = None, runner: Optional[Runner] = None,
-         cohort_runner: Optional[CohortRunner] = None) -> int:
+         cohort_runner: Optional[CohortRunner] = None,
+         map_runner: Optional[MapRunner] = None) -> int:
     parser = _build_parser()
     try:
         args = parser.parse_args(list(argv) if argv is not None else None)
@@ -221,5 +258,7 @@ def main(argv: Optional[Sequence[str]] = None, runner: Optional[Runner] = None,
         return _sweep(args, run_fn)
     if args.command == 'cohort':
         return _cohort(args, cohort_runner if cohort_runner is not None else default_cohort_runner)
+    if args.command == 'surge-map':
+        return _surge_map(args, map_runner if map_runner is not None else default_map_runner)
     parser.print_help(sys.stderr)
     return 2

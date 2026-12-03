@@ -93,3 +93,39 @@ def intervention(name: str, seed: int = 0) -> SimConfig:
                          % (name, ', '.join(INTERVENTIONS)))
     return replace(with_post_surge_rate(trapped, fraction), scenario=name,
                    duration_s=_POST_SURGE_DURATION_S)
+
+
+# -- surge-by-load map (paper section 5.2) -------------------------------------
+# The paper's runs start warm; ours start empty, so a warm-up comes first and
+# the paper's two-hour timeline follows it unchanged: 0.5 lambda_ref, a
+# ten-minute surge in minutes 15-25, then the post-surge rate until minute 120.
+SURGE_MAP_WARMUP_S = 1800.0
+SURGE_MAP_BASE_FRACTION = 0.5
+SURGE_MAP_SURGE_S = (900.0, 1500.0)  # minutes 15-25 of the paper's timeline
+SURGE_MAP_RUN_S = 7200.0
+
+
+def surge_by_load(seed: int, surge_size: float, post_fraction: float,
+                  control: bool = False) -> SimConfig:
+    """One cell of the surge-by-load map.
+
+    surge_size is the extra load during the surge (1.0 = +100 %); post_fraction
+    is the post-surge rate as a fraction of lambda_ref. The control has the same
+    schedule without the surge: its surge window is kept, at the base rate, so
+    the trigger time is the same.
+    """
+    if not surge_size >= 0:
+        raise ValueError('surge_size must be >= 0, got %r' % (surge_size,))
+    if not post_fraction > 0:
+        raise ValueError('post_fraction must be positive, got %r' % (post_fraction,))
+    start, end = SURGE_MAP_SURGE_S
+    return replace(
+        _TRAPPED, seed=seed,
+        scenario='surge_map_control' if control else 'surge_map',
+        duration_s=SURGE_MAP_WARMUP_S + SURGE_MAP_RUN_S,
+        base_rate_per_s=SURGE_MAP_BASE_FRACTION * REFERENCE_RATE_PER_S,
+        surge_start_s=SURGE_MAP_WARMUP_S + start,
+        surge_end_s=SURGE_MAP_WARMUP_S + end,
+        surge_factor=1.0 if control else 1.0 + surge_size,
+        post_surge_factor=post_fraction / SURGE_MAP_BASE_FRACTION,
+    )
