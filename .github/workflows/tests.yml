@@ -10,7 +10,9 @@ permissions:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    # Python 3.9 has no build for Ubuntu 26.04 (ubuntu-latest), so pin 24.04,
+    # the newest runner image that still has one.
+    runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
