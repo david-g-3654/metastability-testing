@@ -79,6 +79,32 @@ def _build_parser() -> argparse.ArgumentParser:
                       help='post-surge rate as a fraction of lambda_ref; repeatable '
                            '(default 0.1 to 0.9 in steps of 0.1)')
     smap.add_argument('--json', action='store_true', help='print one JSON object instead of text')
+    plan = sub.add_parser(
+        'harness-plan', help='write the inference-perf config for one real-engine run of the surge protocol')
+    plan.add_argument('--out', required=True, help='directory for protocol.json and inference-perf.yaml')
+    plan.add_argument('--lref', type=_positive_float, required=True,
+                      help="the engine's measured lambda_ref, sessions per second")
+    plan.add_argument('--surge', type=float, required=True, help='extra load during the surge, 1.0 = +100%%')
+    plan.add_argument('--post', type=_positive_float, required=True,
+                      help='post-surge rate as a fraction of lambda_ref')
+    plan.add_argument('--seed', type=int, default=0, help='seed for arrivals and sessions (default 0)')
+    plan.add_argument('--control', action='store_true', help='the no-surge control of the same schedule')
+    plan.add_argument('--token-scale', type=_positive_float, default=1.0,
+                      help="multiply the simulator's context token counts by this (default 1)")
+    plan.add_argument('--base-url', required=True, help='engine URL, e.g. http://127.0.0.1:8000')
+    plan.add_argument('--model', required=True, help='served model name')
+    plan.add_argument('--tokenizer', required=True, help='tokenizer name or path for inference-perf')
+    plan.add_argument('--server-type', default='vllm', help='inference-perf server type (default vllm)')
+    plan.add_argument('--max-model-len', type=_positive_int, default=None,
+                      help="the model's context length; inference-perf rejects sessions that exceed it")
+    hcls = sub.add_parser('harness-classify', help='classify one real-engine run from its inference-perf reports')
+    hcls.add_argument('reports', help="the run's report directory")
+    hcls.add_argument('--plan', required=True, help='the directory harness-plan wrote')
+    hcls.add_argument('--cache-capacity-tokens', type=_positive_float, required=True,
+                      help="the engine's KV cache size in tokens")
+    hcls.add_argument('--unloaded-call-s', type=_positive_float, required=True,
+                      help='time of one call on an idle engine with a warm cache, seconds')
+    hcls.add_argument('--json', action='store_true', help='print one JSON object instead of text')
     return parser
 
 
@@ -243,6 +269,44 @@ def _surge_map(args: argparse.Namespace, map_runner: MapRunner) -> int:
     return 0
 
 
+def _harness_plan(args: argparse.Namespace) -> int:
+    from trapdoor.harness import Workload, surge_protocol, write_plan
+
+    try:
+        protocol = surge_protocol(args.lref, args.surge, args.post, seed=args.seed, control=args.control)
+        workload = Workload.from_sim(args.token_scale)
+        write_plan(args.out, protocol, workload, base_url=args.base_url, model=args.model,
+                   tokenizer=args.tokenizer, server_type=args.server_type, max_model_len=args.max_model_len)
+    except ValueError as exc:
+        print('error: %s' % exc, file=sys.stderr)
+        return 2
+    print('wrote %s/protocol.json and %s/inference-perf.yaml' % (args.out, args.out))
+    print('  schedule:        %s' % protocol.rate_expression())
+    print('  duration:        %.0f s, %.0f sessions expected' % (protocol.duration_s, protocol.expected_sessions()))
+    print('  longest prompt:  %d tokens' % workload.max_prompt_tokens())
+    return 0
+
+
+def _harness_classify(args: argparse.Namespace) -> int:
+    from trapdoor.harness import convert_run, read_protocol
+
+    try:
+        protocol = read_protocol(args.plan)
+        series = convert_run(args.reports, protocol, cache_capacity_tokens=args.cache_capacity_tokens,
+                             unloaded_call_s=args.unloaded_call_s)
+        result = classify(series)
+    except (OSError, ValueError, KeyError) as exc:
+        print('error: %s' % exc, file=sys.stderr)
+        return 2
+    stats = _statistics(series, result)
+    if args.json:
+        print(json.dumps({'scenario': protocol.scenario, 'seed': protocol.seed, 'label': result.label.value,
+                          'reason': result.reason, 'statistics': stats}, sort_keys=True))
+    else:
+        _print_run(protocol.scenario or 'real engine', protocol.seed, result, stats)
+    return 0
+
+
 def main(argv: Optional[Sequence[str]] = None, runner: Optional[Runner] = None,
          cohort_runner: Optional[CohortRunner] = None,
          map_runner: Optional[MapRunner] = None) -> int:
@@ -260,5 +324,9 @@ def main(argv: Optional[Sequence[str]] = None, runner: Optional[Runner] = None,
         return _cohort(args, cohort_runner if cohort_runner is not None else default_cohort_runner)
     if args.command == 'surge-map':
         return _surge_map(args, map_runner if map_runner is not None else default_map_runner)
+    if args.command == 'harness-plan':
+        return _harness_plan(args)
+    if args.command == 'harness-classify':
+        return _harness_classify(args)
     parser.print_help(sys.stderr)
     return 2

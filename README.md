@@ -27,8 +27,14 @@ for that failure. See `TRAPDOOR.md` for the full blueprint.
   experiment of section 5.2 of the paper, over surge sizes from +25 % to
   +300 %, each run judged against a no-surge control. Protocol, recorded run and
   comparison with the paper: [docs/surge_map.md](docs/surge_map.md).
-- The simulator and classifier are joined only by `trapdoor/series.py`
-  (`RunSeries`, `Label`), so a real-engine harness can feed the classifier later.
+- **Real-engine harness** (`trapdoor/harness/`): writes the surge protocol as an
+  inference-perf run against vLLM or SGLang, and turns the run's reports into
+  the same `RunSeries` the classifier reads. It needs a patch to inference-perf
+  (time-varying, Poisson session arrivals) that is not upstream yet, and it has
+  run only against a local mock server. How it works and the GPU plan:
+  [docs/harness.md](docs/harness.md).
+- The simulator, the harness and the classifier are joined only by
+  `trapdoor/series.py` (`RunSeries`, `Label`).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/surge_map_dark.svg">
@@ -39,8 +45,8 @@ Where a ten-minute surge traps the simulated deployment (seeds of 3, against a
 no-surge control). Uncalibrated simulator, not a measurement; see
 [docs/surge_map.md](docs/surge_map.md).
 
-Not in this slice: the detector/exporter, the Go gateway, replay of real-engine
-traces, and Grafana dashboards.
+Not in this slice: a run on a real GPU, replay of recorded agent traces, the
+detector/exporter, the Go gateway, and Grafana dashboards.
 
 ## Quickstart
 
@@ -52,6 +58,8 @@ python3 -m trapdoor sweep --seeds 10 --scenario trapped --scenario healthy
 python3 -m trapdoor sweep            # all presets, seeds 0..49
 python3 -m trapdoor cohort           # trapped goodput against a no-surge control
 python3 -m trapdoor surge-map        # where a surge traps, by surge size and post-surge rate
+python3 -m trapdoor harness-plan ... # inference-perf config for one real-engine run (docs/harness.md)
+python3 -m trapdoor harness-classify REPORTS --plan DIR ...  # classify that run
 ```
 
 `run` prints the label, the reason, the statistics of the final two windows,
