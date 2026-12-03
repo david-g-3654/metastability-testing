@@ -1,12 +1,16 @@
-# Trap classifier: labels a RunSeries healthy / recovering / overloaded / trapped.
-# Pure logic over the RunSeries seam; never imports the simulator. The decision
-# procedure is documented in docs/classifier.md. All thresholds come from
-# ClassifierConfig and are provisional.
+# Trap classifier: labels a RunSeries healthy / recovering / overloaded / trapped
+# following the trapped-state rule of Lu et al. (arXiv 2611.02543, section 7.1, per
+# our reading from a summary). Pure logic over the RunSeries seam; never imports the
+# simulator. The decision procedure and the provenance of every rule are in
+# docs/classifier.md.
 from dataclasses import dataclass
 from typing import List, Optional, Tuple
 
 from trapdoor.classifier.config import ClassifierConfig
-from trapdoor.classifier.features import hit_rate, offered, sustain, window_bins
+from trapdoor.classifier.features import (
+    EPS, WindowStats, at_least, degraded_criteria, hit_rate, metric_degraded, window_bins,
+    window_stats,
+)
 from trapdoor.series import Label, RunSeries
 
 
@@ -14,11 +18,9 @@ from trapdoor.series import Label, RunSeries
 class Classification:
     label: Label
     reason: str
-    baseline_sustain: Optional[float]
-    baseline_hit_rate: Optional[float]
-    tail_sustain: Optional[float]
-    tail_hit_rate: Optional[float]
-    time_to_recover_s: Optional[float]
+    windows: Tuple[WindowStats, ...]       # chronological; [-2] and [-1] are the final two
+    pre_trigger_hit_rate: Optional[float]
+    improvement: Optional[float]           # None unless both final windows are degraded
     config: ClassifierConfig
 
 
@@ -26,123 +28,108 @@ def _fmt(value: Optional[float]) -> str:
     return 'undefined' if value is None else '%.3f' % value
 
 
-def _at_least(value: Optional[float], bound: float) -> bool:
-    # Undefined statistics never satisfy a threshold.
-    return value is not None and value >= bound
+def _span(w: WindowStats) -> str:
+    return '[%.0f, %.0f) s' % (w.start_s, w.end_s)
 
 
-def _below(value: Optional[float], bound: float) -> bool:
-    return value is not None and value < bound
+def _criteria(w: WindowStats, cfg: ClassifierConfig) -> str:
+    return '; '.join(degraded_criteria(w, cfg))
 
 
-def _post_surge_window_starts(series: RunSeries, surge_end_s: float, window_s: float) -> List[float]:
-    """Starts of the rolling post-surge windows; the last window always ends at END."""
+def evaluation_windows(series: RunSeries, cfg: ClassifierConfig) -> Tuple[WindowStats, ...]:
+    """Windows [END-(k+1)w, END-kw) tiled backwards while the start is >= 0 (step 1)."""
     end = series.duration_s
-    starts = [u for u in series.t if u >= surge_end_s and u + window_s <= end]
-    tail_start = end - window_s
-    if not starts or starts[-1] != tail_start:
-        # window_s is not a multiple of bin_s: the tail itself is the last window.
-        starts.append(tail_start)
-    return starts
+    w = cfg.window_s
+    count = int((end + EPS) // w)
+    if count < 2:
+        raise ValueError(
+            'run too short: %.0f s holds fewer than two %.0f s windows' % (end, w))
+    spans = []
+    for k in range(count):
+        start = max(0.0, end - (k + 1) * w)
+        spans.append((start, end - k * w))
+    spans.reverse()
+    for start, stop in spans[-2:]:
+        if not window_bins(series, start, stop):
+            raise ValueError(
+                'run too short: final window [%.0f, %.0f) s contains no full %.0f s bin'
+                % (start, stop, series.bin_s))
+    return tuple(window_stats(series, start, stop, cfg) for start, stop in spans)
+
+
+def pre_trigger_hit_rate(series: RunSeries, cfg: ClassifierConfig) -> Optional[float]:
+    """H0: hit rate over [max(0, trigger - baseline_window_s), trigger); None if undefined (step 3)."""
+    if series.surge_start_s is None:
+        return None
+    trigger = series.surge_start_s
+    return hit_rate(series, max(0.0, trigger - cfg.baseline_window_s), trigger)
+
+
+def improvement(w1: WindowStats, w2: WindowStats, cfg: ClassifierConfig) -> float:
+    """Step 4: min relative improvement over the metrics degraded in W1 (0.0 if none)."""
+    gains: List[float] = []
+    for name in cfg.improvement_metrics:
+        v1 = getattr(w1, name)
+        if not metric_degraded(name, v1, cfg):
+            continue
+        v2 = getattr(w2, name)
+        if v2 is None or not v1 > 0:
+            gains.append(0.0)
+        else:
+            gains.append((v1 - v2) / v1)
+    return min(gains) if gains else 0.0
 
 
 def classify(series: RunSeries, config: Optional[ClassifierConfig] = None) -> Classification:
     cfg = config if config is not None else ClassifierConfig()
-    end = series.duration_s
-    tail = (end - cfg.window_s, end)
-    if not window_bins(series, tail[0], tail[1]):
-        raise ValueError(
-            'run too short: tail window [%.0f, %.0f) s contains no full %.0f s bin'
-            % (tail[0], tail[1], series.bin_s)
-        )
-    s_tail = sustain(series, tail[0], tail[1])
-    h_tail = hit_rate(series, tail[0], tail[1])
+    windows = evaluation_windows(series, cfg)
+    w1, w2 = windows[-2], windows[-1]
+    h0 = pre_trigger_hit_rate(series, cfg)
 
-    def result(label: Label, reason: str, s0: Optional[float] = None, h0: Optional[float] = None,
-               ttr: Optional[float] = None) -> Classification:
-        return Classification(
-            label=label, reason=reason,
-            baseline_sustain=s0, baseline_hit_rate=h0,
-            tail_sustain=s_tail, tail_hit_rate=h_tail,
-            time_to_recover_s=ttr, config=cfg,
-        )
+    def result(label: Label, reason: str, imp: Optional[float] = None) -> Classification:
+        return Classification(label=label, reason=reason, windows=windows,
+                              pre_trigger_hit_rate=h0, improvement=imp, config=cfg)
 
-    # Rule 2: no surge. Without a demonstrated-healthy baseline we never say trapped.
-    if series.surge_start_s is None:
-        if _at_least(s_tail, cfg.baseline_sustain_min) and _at_least(h_tail, cfg.baseline_hit_rate_min):
-            return result(Label.HEALTHY, (
-                'no surge; tail sustain %s >= %.3f and tail hit rate %s >= %.3f'
-                % (_fmt(s_tail), cfg.baseline_sustain_min, _fmt(h_tail), cfg.baseline_hit_rate_min)))
-        return result(Label.OVERLOADED, (
-            'no surge and tail below healthy minimums (sustain %s vs %.3f, hit rate %s vs %.3f)'
-            % (_fmt(s_tail), cfg.baseline_sustain_min, _fmt(h_tail), cfg.baseline_hit_rate_min)))
+    if not w1.degraded and not w2.degraded:
+        return result(Label.HEALTHY, 'neither final window %s nor %s is degraded'
+                      % (_span(w1), _span(w2)))
+    if w1.degraded and not w2.degraded:
+        return result(Label.RECOVERING, 'final window %s is no longer degraded; the one before it %s '
+                      'was (%s)' % (_span(w2), _span(w1), _criteria(w1, cfg)))
+    if not w1.degraded:
+        return result(Label.OVERLOADED, 'final window %s became degraded (%s) after a non-degraded '
+                      'window %s; our fallback label for a fresh degradation'
+                      % (_span(w2), _criteria(w2, cfg), _span(w1)))
 
-    surge_start = series.surge_start_s
-    surge_end = series.surge_end_s
-    assert surge_end is not None  # guaranteed by RunSeries validation
-    base = (cfg.warmup_s, surge_start)
-    if not window_bins(series, base[0], base[1]):
-        raise ValueError(
-            'run too short: baseline window [%.0f, %.0f) s between warm-up and surge contains no full bin'
-            % (base[0], base[1])
-        )
-    if surge_end + cfg.window_s > end:
-        raise ValueError(
-            'run too short: no full %.0f s window fits between surge end %.0f s and run end %.0f s'
-            % (cfg.window_s, surge_end, end)
-        )
+    imp = improvement(w1, w2, cfg)
+    both = 'both final windows degraded (%s: %s; %s: %s)' % (
+        _span(w1), _criteria(w1, cfg), _span(w2), _criteria(w2, cfg))
+    if at_least(imp, cfg.improvement_min_fraction):
+        return result(Label.RECOVERING, '%s but improving: improvement %.3f >= %g'
+                      % (both, imp, cfg.improvement_min_fraction), imp)
+    not_improving = '%s and not improving (improvement %.3f < %g)' % (
+        both, imp, cfg.improvement_min_fraction)
 
-    s0 = sustain(series, base[0], base[1])
-    h0 = hit_rate(series, base[0], base[1])
-    if s0 is None or h0 is None:
-        raise ValueError(
-            'baseline window [%.0f, %.0f) s is undefined (sustain %s, hit rate %s): no arrivals or no '
-            'prompt tokens served before the surge' % (base[0], base[1], _fmt(s0), _fmt(h0))
-        )
-
-    # Rule 3: the pre-surge baseline must itself be healthy.
-    if s0 < cfg.baseline_sustain_min or h0 < cfg.baseline_hit_rate_min:
-        return result(Label.OVERLOADED, (
-            'pre-surge baseline not healthy (sustain %.3f vs %.3f, hit rate %.3f vs %.3f)'
-            % (s0, cfg.baseline_sustain_min, h0, cfg.baseline_hit_rate_min)), s0, h0)
-
-    # Rule 4: rolling post-surge windows.
-    s_need = cfg.goodput_recovered_fraction * s0
-    h_need = cfg.hit_rate_recovered_fraction * h0
-    windows: List[Tuple[float, bool]] = []
-    for u in _post_surge_window_starts(series, surge_end, cfg.window_s):
-        ok = (_at_least(sustain(series, u, u + cfg.window_s), s_need)
-              and _at_least(hit_rate(series, u, u + cfg.window_s), h_need))
-        windows.append((u, ok))
-
-    # Rule 5: tail recovered; find the start of the final all-ok run of windows.
-    if windows[-1][1]:
-        j = len(windows) - 1
-        while j > 0 and windows[j - 1][1]:
-            j -= 1
-        ttr = windows[j][0] - surge_end
-        if ttr <= cfg.healthy_grace_s:
-            return result(Label.HEALTHY, (
-                'recovered %.0f s after surge end (grace %.0f s); tail sustain %s, hit rate %s vs baseline %.3f, %.3f'
-                % (ttr, cfg.healthy_grace_s, _fmt(s_tail), _fmt(h_tail), s0, h0)), s0, h0, ttr)
-        return result(Label.RECOVERING, (
-            'recovered %.0f s after surge end; tail sustain %s, hit rate %s vs baseline %.3f, %.3f'
-            % (ttr, _fmt(s_tail), _fmt(h_tail), s0, h0)), s0, h0, ttr)
-
-    # Rule 6: tail not recovered.
-    off_tail = offered(series, tail[0], tail[1])
-    off_base = offered(series, base[0], base[1])
-    assert off_tail is not None and off_base is not None  # both windows have bins
-    if off_tail > off_base * (1 + cfg.load_tolerance):
-        return result(Label.OVERLOADED, (
-            'tail not recovered but offered load %.1f/h exceeds baseline %.1f/h by more than %.0f%%'
-            % (off_tail, off_base, cfg.load_tolerance * 100)), s0, h0)
-    if (_below(s_tail, cfg.goodput_trapped_fraction * s0)
-            and _below(h_tail, cfg.hit_rate_trapped_fraction * h0)):
-        return result(Label.TRAPPED, (
-            'trapped: offered load back to baseline (%.1f/h vs %.1f/h) yet tail sustain %s < %.3f and '
-            'hit rate %s < %.3f' % (off_tail, off_base, _fmt(s_tail), cfg.goodput_trapped_fraction * s0,
-                                   _fmt(h_tail), cfg.hit_rate_trapped_fraction * h0)), s0, h0)
-    return result(Label.RECOVERING, (
-        'tail not recovered (sustain %s vs %.3f, hit rate %s vs %.3f) but not deep enough to call trapped'
-        % (_fmt(s_tail), s_need, _fmt(h_tail), h_need)), s0, h0)
+    trigger = series.surge_start_s
+    if trigger is None:
+        return result(Label.OVERLOADED, '%s; our fallback: no trigger (surge) in the run, so it '
+                      'cannot be called trapped' % not_improving, imp)
+    elapsed = w1.end_s - trigger
+    if not at_least(elapsed, cfg.min_time_after_trigger_s):
+        return result(Label.OVERLOADED, '%s; our fallback: windows end too early, the second-to-last '
+                      'window ends %.0f s after the trigger < %.0f s'
+                      % (not_improving, elapsed, cfg.min_time_after_trigger_s), imp)
+    if h0 is None or w1.hit_rate is None or w2.hit_rate is None:
+        return result(Label.OVERLOADED, '%s; our fallback: hit rate undefined (pre-trigger %s, '
+                      'windows %s, %s)' % (not_improving, _fmt(h0), _fmt(w1.hit_rate),
+                                           _fmt(w2.hit_rate)), imp)
+    drop1, drop2 = h0 - w1.hit_rate, h0 - w2.hit_rate
+    if at_least(drop1, cfg.hit_rate_drop_min) and at_least(drop2, cfg.hit_rate_drop_min):
+        return result(Label.TRAPPED, '%s, %.0f s after the trigger, with cache reuse lost: hit rate '
+                      '%.3f -> %.3f, %.3f (drops %.3f, %.3f >= %g)'
+                      % (not_improving, elapsed, h0, w1.hit_rate, w2.hit_rate, drop1, drop2,
+                         cfg.hit_rate_drop_min), imp)
+    return result(Label.OVERLOADED, '%s; cache reuse retained: hit rate %.3f -> %.3f, %.3f '
+                  '(drops %.3f, %.3f; trapped needs both >= %g)'
+                  % (not_improving, h0, w1.hit_rate, w2.hit_rate, drop1, drop2,
+                     cfg.hit_rate_drop_min), imp)

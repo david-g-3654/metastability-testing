@@ -1,6 +1,10 @@
 # Stdlib-only discrete-event simulator of agent sessions sharing a prefix cache.
 from trapdoor.sim.config import SimConfig
 from trapdoor.sim.model import simulate
-from trapdoor.sim.scenarios import SCENARIOS, scenario
+from trapdoor.sim.scenarios import (INTERVENTIONS, KILL_RECOVERY_BOUND_S, POST_SURGE_HIGH_FRACTION,
+                                    POST_SURGE_LOW_FRACTION, SCENARIOS, intervention, scenario,
+                                    with_post_surge_rate)
 
-__all__ = ['SCENARIOS', 'SimConfig', 'scenario', 'simulate']
+__all__ = ['INTERVENTIONS', 'KILL_RECOVERY_BOUND_S', 'POST_SURGE_HIGH_FRACTION',
+           'POST_SURGE_LOW_FRACTION', 'SCENARIOS', 'SimConfig', 'intervention', 'scenario',
+           'simulate', 'with_post_surge_rate']

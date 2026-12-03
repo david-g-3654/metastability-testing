@@ -1,2 +1,2 @@
-# Trapdoor: metastability testing for agent serving (v0 slice: simulator + trap classifier).
+# Trapdoor: metastability testing for agent serving (simulator, paper-rule trap classifier, seed sweep).
 __version__ = '0.0.1'

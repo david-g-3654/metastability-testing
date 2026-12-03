@@ -75,7 +75,7 @@ flowchart LR
 | Component | Stack | Notes |
 |---|---|---|
 | Harness | Python, built on inference-perf | Replays TraceLab, Exgentic or Terminal-Bench traces; injects surges |
-| Trap classifier | Python | Labels each run from goodput and hit-rate time series |
+| Trap classifier | Python | Labels each run from windowed TTFT, first-call wait, never-started fraction and hit-rate time series (section 7.1 rule) |
 | Detector | Go or Python Prometheus exporter, Grafana dashboard | Publishes `W`, cliff estimate, and margin |
 | Gateway | Go; Envoy `ext_proc` or llm-d EPP plugin | Requires a session-ID header; policies are pluggable |
 | Simulator | Python (SimPy) | Must be calibrated against measured runs, not assumed |
@@ -117,7 +117,7 @@ flowchart LR
 
 **Metrics**
 
-- Goodput: sessions per hour with slowdown <= 4 (the BASIN paper's definition)
+- Goodput: sessions per hour with slowdown <= 4 and at least 95% of the session's decode steps meeting a 50 ms inter-token-latency SLO (the BASIN paper's definition)
 - Probability of becoming trapped
 - Time to recover
 - p90 first-call wait
@@ -202,4 +202,4 @@ trapdoor/
 
 - Whether BASIN or the 2611.13412 budgeter has released code
 - Whether the trapped regime reproduces on a single 24–80 GB GPU
-- Exact trapped-state thresholds from the BASIN paper, needed for the classifier
+- Trapped-state thresholds: the classifier now takes them from section 7.1 of the BASIN paper (arXiv 2611.02543), read via a summary; a verbatim check against the paper is still pending

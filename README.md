@@ -1,22 +1,30 @@
 # Trapdoor
 
 Agent-serving systems that share a prefix cache can be knocked by a short
-surge into a metastable "trapped" state, where cache hit rate and goodput stay
-collapsed even after load returns to a level they previously handled.
-Trapdoor is a toolkit for testing for that failure. See `TRAPDOOR.md` for the full
-blueprint.
+surge into a metastable "trapped" state: cache hit rate falls and latency stays
+degraded long after load returns to a level they previously handled, while
+sessions keep completing at a reduced rate. Trapdoor is a toolkit for testing
+for that failure. See `TRAPDOOR.md` for the full blueprint.
 
-## What this v0 slice contains
+## What this slice contains
 
 - **Simulator** (`trapdoor/sim/`): a deterministic, standard-library discrete-event
-  simulator of agent sessions sharing a prefix cache, with optional surge
-  injection and four preset scenarios (`healthy`, `recovering`, `overloaded`,
-  `trapped`). See [docs/simulator.md](docs/simulator.md).
-- **Trap classifier** (`trapdoor/classifier/`): labels a run as healthy,
-  recovering, overloaded or trapped from binned goodput, arrivals and hit rate.
-  See [docs/classifier.md](docs/classifier.md).
-- The two are joined only by `trapdoor/series.py` (`RunSeries`, `Label`), so a
-  real-engine harness can feed the classifier later.
+  simulator of agent sessions sharing a prefix cache, with surge injection,
+  four preset scenarios (`healthy`, `recovering`, `overloaded`, `trapped`) and
+  three interventions on the trapped preset (`kill_surge_sessions`,
+  `post_surge_low`, `post_surge_high`). Model, assumptions and measured
+  behaviour: [docs/simulator.md](docs/simulator.md).
+- **Trap classifier** (`trapdoor/classifier/`): labels a run healthy,
+  recovering, overloaded or trapped using the trapped-state rule from section 7.1
+  of Lu et al. (arXiv 2611.02543): degraded final windows (median TTFT,
+  first-call wait, never-started fraction), no improvement, and a hit-rate drop
+  from before the trigger. Every rule is marked as taken from the paper or ours
+  in [docs/classifier.md](docs/classifier.md).
+- **Seed sweep** (`trapdoor/sweep.py`): label counts and the probability of
+  being trapped, with a 95% Wilson interval, per preset over many seeds. The
+  recorded 50-seed run is in [docs/sweep.md](docs/sweep.md).
+- The simulator and classifier are joined only by `trapdoor/series.py`
+  (`RunSeries`, `Label`), so a real-engine harness can feed the classifier later.
 
 Not in this slice: the detector/exporter, the Go gateway, replay of real-engine
 traces, and Grafana dashboards.
@@ -27,27 +35,35 @@ traces, and Grafana dashboards.
 python3 -m trapdoor run --scenario trapped
 python3 -m trapdoor run --scenario healthy
 python3 -m trapdoor run --scenario recovering --seed 1 --json
+python3 -m trapdoor sweep --seeds 10 --scenario trapped --scenario healthy
+python3 -m trapdoor sweep            # all presets, seeds 0..49
 ```
+
+`run` prints the label, the reason, the statistics of the final two windows,
+the pre-trigger hit rate, the improvement figure and the tail departure rate
+(also as a fraction of the reference overload rate when the run knows it).
 
 From Python:
 
 ```python
-from trapdoor.sim import scenario, simulate
+from trapdoor.sim import intervention, scenario, simulate
 from trapdoor.classifier import classify
 
-series = simulate(scenario('trapped', seed=0))
-result = classify(series)
+result = classify(simulate(scenario('trapped', seed=0)))
 print(result.label.value, '-', result.reason)
+
+killed = classify(simulate(intervention('kill_surge_sessions', seed=0)))
+print(killed.label.value)
 ```
 
 ## Tests
 
 ```
-python3 -m pytest -q
+python3 -m pytest -q            # full suite, about 7 s
 ```
 
 `pytest.ini` disables an unrelated third-party pytest plugin (`dash`) that fails
-to load on some machines; drop the `addopts` line if you do not have it.
+to load on some machines; drop `-p no:dash` if you do not have it.
 
 ## Requirements
 
@@ -58,16 +74,20 @@ only to run the tests.
 ## Caveats
 
 - The simulator is uncalibrated and qualitative. It shows the shape of the
-  failure (a surge pushing the working set past cache capacity, then a
-  self-sustaining collapse), not numbers for any real engine or GPU.
-- Classifier thresholds and the regime definitions are provisional: the BASIN
-  paper's trapped-state thresholds are unverified.
+  failure, not numbers for any real engine or GPU. Do not quote its output as
+  a measurement; see [docs/simulator.md](docs/simulator.md) for its assumptions
+  (including ones the paper does not make) and known limitations.
+- The classifier's paper rules come from our reading of section 7.1 of arXiv
+  2611.02543 via a summary and still need a verbatim check. Several rules
+  (healthy, the improvement measure, the baseline window, sample attribution,
+  never-started, the overloaded fallbacks) are our own choices.
+- Labels describe the end state: a run that degraded and fully recovered
+  before the final two windows is labelled healthy.
 - The papers the blueprint relies on are preprints.
 
 ## When not to use this
 
 - To size or capacity-plan a real deployment: nothing here is calibrated.
-- As a production alert: the classifier works on whole runs after the fact
-  and its thresholds are guesses.
+- As a production alert: the classifier works on whole runs after the fact.
 - For workloads without shared, reusable prefixes, where the trap mechanism
   does not apply.

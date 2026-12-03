@@ -1,112 +1,130 @@
 # Trap classifier
 
-> **Provisional.** Every threshold below, and the regime definitions themselves
-> (what counts as healthy, recovering, overloaded or trapped), are provisional.
-> The BASIN paper's exact trapped-state thresholds are unverified (see
-> TRAPDOOR.md, "Unverified items to confirm"). The only numbers used as anchors
-> are the blueprint's reported prefix hit-rate fall from 0.95 to 0.27 and the
-> roughly 88% goodput loss after a surge. Treat the defaults as starting points
-> for experiments, not as validated cut-offs.
-
 `trapdoor.classifier.classify(series, config=None)` takes a
 `trapdoor.series.RunSeries` and returns a `Classification` with a `Label`
 (`healthy`, `recovering`, `overloaded`, `trapped`), a one-sentence `reason`
-naming the rule and the numbers, and the statistics it used. It is pure logic
-over the series: it never imports the simulator, so a real-engine harness can
-feed it later through the same seam.
+naming the rule and the numbers, the per-window statistics, the pre-trigger hit
+rate and the improvement figure. It is pure logic over the series and never
+imports the simulator, so a real-engine harness can feed it through the same
+seam.
 
-## Window statistics
+The trapped rule follows section 7.1 of Lu et al., *When Cache Pressure Becomes a
+Trap* (arXiv 2611.02543). **Our reading of section 7.1 comes from a summary, not
+the verbatim text; every rule marked "paper*" below must be re-checked against
+the paper.** Rules marked "ours" are choices this project made where the summary
+gives no definition.
 
-For a window `[a, b)` the classifier uses only bins lying entirely inside it:
-`bins(a, b)` are the indices `i` with `t[i] >= a` and `t[i] + bin_s <= b`.
+```python
+from trapdoor.classifier import Classification, ClassifierConfig, Label, WindowStats, classify
+```
 
-| Statistic | Definition | Undefined when |
+## Provenance of every rule and threshold
+
+| Rule or threshold | Value | Source |
 |---|---|---|
-| `sustain(a, b)` | sum of `goodput_per_hour` / sum of `arrivals_per_hour` over the bins | no bins, or zero arrivals |
-| `hit(a, b)` | unweighted mean of the non-`None` `hit_rate` values over the bins | no bins, or every hit rate is `None` |
-| `offered(a, b)` | mean of `offered_per_hour` over the bins | no bins |
+| Evaluation window length (`window_s`) | 1200 s | paper* |
+| Windows tiled backwards from run end; the final two decide | - | paper* (final two windows); tiling ours |
+| Degraded: median TTFT strictly above `ttft_degraded_s` | > 5 s | paper* |
+| Degraded: median first-call wait strictly above `first_call_wait_degraded_s` | > 300 s | paper* |
+| Degraded: never-started fraction at least `never_started_degraded_fraction` | >= 0.25 | paper* |
+| A window is degraded if any one criterion holds | - | paper* |
+| Recovering if both final windows degraded but improved by `improvement_min_fraction` | >= 0.25 | paper* threshold |
+| How "improved" is measured (`improvement_metrics`, relative drop, minimum over active metrics) | see below | ours |
+| Trapped: absolute hit-rate drop from pre-trigger, in both final windows (`hit_rate_drop_min`) | >= 0.10 | paper* |
+| Trapped: second-to-last window ends this long after the trigger (`min_time_after_trigger_s`) | >= 2100 s | paper* |
+| Overloaded: both degraded, not improving, cache reuse retained | - | paper* |
+| Pre-trigger baseline window (`baseline_window_s`) | 1200 s before the trigger | ours |
+| Healthy = neither final window degraded | - | ours |
+| Recovering when only the second-to-last window is degraded | - | ours (consistent with the paper's "improving run") |
+| Overloaded when only the final window is degraded | - | ours |
+| Overloaded fallbacks: no trigger, windows end too early, hit rate undefined | - | ours |
+| TTFT sample attributed to the bin of its first token | - | ours |
+| First-call wait attributed to the bin where the first call starts service | - | ours |
+| "Never started" = first call not started by run end or by removal, charged to the arrival bin | - | ours |
+| Goodput and departures reported, not decision inputs | - | ours |
 
-Undefined statistics are returned as `None` (see `trapdoor/classifier/features.py`);
-they never raise.
+## Window statistics (`trapdoor/classifier/features.py`)
 
-Windows, with `END = duration_s`:
+A window `[a, b)` uses only bins lying entirely inside it (`t[i] >= a` and
+`t[i] + bin_s <= b`, with 1e-9 s slack for float noise).
 
-- `TAIL = [END - window_s, END)`
-- `BASE = [warmup_s, surge_start_s)` (surge runs only)
-- rolling post-surge windows `w_j = [u_j, u_j + window_s)` for every bin start
-  `u_j >= surge_end_s` whose window fits before `END`. If `window_s` is not a
-  multiple of `bin_s`, the tail itself is appended as the last window, so the last
-  rolling window is always the tail.
+| `WindowStats` field | Definition | `None` when |
+|---|---|---|
+| `median_ttft_s` | `statistics.median` of the concatenated per-bin TTFT samples | no samples |
+| `median_first_call_wait_s` | same, over first-call wait samples | no samples |
+| `never_started_fraction` | sum of `never_started_per_hour` / sum of `arrivals_per_hour` | zero arrivals |
+| `hit_rate` | unweighted mean of the defined per-bin hit rates | no defined bin |
+| `arrivals_per_hour`, `departures_per_hour`, `goodput_per_hour` | mean over the window's bins | never (0.0 for a window with no bins) |
+| `degraded` | step 2 below | never |
 
-`working_set_tokens` is reported by the simulator but is not a decision input.
+An undefined statistic never satisfies a criterion. Nothing in the classifier
+raises `ZeroDivisionError`, `TypeError` or `StatisticsError` on empty windows.
 
 ## Decision procedure
 
-1. **Run too short** (`ValueError`): the tail window has no bins; or, with a
-   surge, `BASE` has no bins, or `surge_end_s + window_s > END`.
-2. **No surge.** `healthy` if `sustain(TAIL) >= baseline_sustain_min` and
-   `hit(TAIL) >= baseline_hit_rate_min`; otherwise `overloaded`. A run without a
-   demonstrated-healthy baseline is never called trapped.
-3. **Surge, baseline.** `S0 = sustain(BASE)`, `H0 = hit(BASE)`. If either is
-   undefined, `ValueError`. If `S0 < baseline_sustain_min` or
-   `H0 < baseline_hit_rate_min`: `overloaded`.
-4. **Rolling windows.** `ok_j` holds when
-   `sustain(w_j) >= goodput_recovered_fraction * S0` and
-   `hit(w_j) >= hit_rate_recovered_fraction * H0`.
-5. **Tail recovered** (last window ok). `j*` is the earliest `j` such that every
-   window from `j` to the end is ok; `time_to_recover_s = u_j* - surge_end_s`.
-   `healthy` if `time_to_recover_s <= healthy_grace_s`, else `recovering`.
-6. **Tail not recovered.**
-   - `overloaded` if `offered(TAIL) > offered(BASE) * (1 + load_tolerance)`: the
-     load never came back down, so a slow tail says nothing about a trap.
-   - otherwise `trapped` if `sustain(TAIL) < goodput_trapped_fraction * S0` and
-     `hit(TAIL) < hit_rate_trapped_fraction * H0`: load is back at a level the
-     system served well before the surge, yet both goodput and cache hit rate stay
-     collapsed.
-   - otherwise `recovering` with `time_to_recover_s = None` (degraded, but not
-     deep enough to call trapped).
+`END = series.duration_s`, `w = window_s`.
 
-### Corner cases
+1. **Windows.** `[END-(k+1)w, END-kw)` for k = 0, 1, ... while the start is
+   `>= 0`, returned chronologically; `W1 = windows[-2]`, `W2 = windows[-1]`. Any
+   leftover at the start of the run is not used. Fewer than two windows, or a
+   final window (W1 or W2) with no full bin, raises `ValueError('run too short ...')`.
+2. **Degraded(W)**: median TTFT `> ttft_degraded_s`, or median first-call wait
+   `> first_call_wait_degraded_s`, or never-started fraction
+   `>= never_started_degraded_fraction`.
+3. **Pre-trigger hit rate** `H0` = hit rate over
+   `[max(0, surge_start_s - baseline_window_s), surge_start_s)`. `None` without a
+   surge or without defined bins.
+4. **Improvement**, computed only when W1 and W2 are both degraded. The active
+   metrics are the members of `improvement_metrics` whose W1 value meets its
+   degraded criterion. Each contributes `(v1 - v2) / v1`, or `0.0` if `v2` is
+   undefined. Improvement is the minimum over the active metrics (every
+   symptom must have improved), or `0.0` if none is active. It can be negative
+   when things got worse. `Classification.improvement` is `None` otherwise.
+5. **Labels.**
 
-- An undefined window statistic is never "ok" and never satisfies a trapped
-  condition. A no-surge run whose tail has zero arrivals is therefore
-  `overloaded`; a surge run whose tail has no defined hit rate cannot be
-  `trapped` and ends up `recovering` (with `time_to_recover_s = None`) unless
-  the load rule fires.
-- A recovery that relapses counts from the start of the final unbroken run of
-  ok windows, not the first ok window.
-- Windows aggregate over bins, so a window can be ok while still containing a
-  few bad bins; `time_to_recover_s` therefore measures when windowed service
-  returned, not the first good bin.
-- With the default `healthy_grace_s = 0`, a surge run is `healthy` only if the
-  very first post-surge window is already ok (when `surge_end_s` is a bin start).
-- `S0 > 0` is guaranteed before any fraction is applied, because
-  `baseline_sustain_min > 0`.
+| W1 degraded | W2 degraded | Further condition | Label | Source |
+|---|---|---|---|---|
+| no | no | - | HEALTHY | ours |
+| yes | no | - | RECOVERING | ours |
+| no | yes | - | OVERLOADED | ours |
+| yes | yes | improvement `>= improvement_min_fraction` | RECOVERING | paper* |
+| yes | yes | not improving; a trigger exists; `W1.end_s - surge_start_s >= min_time_after_trigger_s`; `H0`, `hit(W1)`, `hit(W2)` defined; `H0 - hit(W) >= hit_rate_drop_min` for both | TRAPPED | paper* |
+| yes | yes | not improving; drop below `hit_rate_drop_min` in either window | OVERLOADED (cache reuse retained) | paper* |
+| yes | yes | not improving; no trigger / windows end too early / a hit rate undefined | OVERLOADED (fallback) | ours |
+
+The reason string names which case applied: `cache reuse retained` for the
+paper's overloaded case, and `our fallback: no trigger`, `our fallback: windows
+end too early` or `our fallback: hit rate undefined` for ours (checked in that
+order).
+
+Inclusive comparisons (`>=`) use 1e-9 slack so that, for example, a hit-rate
+fall from 0.9 to 0.8 counts as a drop of at least 0.10 despite float rounding.
+Strict comparisons (`>`) do not.
+
+These are end-state semantics: a run that degraded and fully recovered before
+the final two windows is HEALTHY.
 
 ## Configuration
 
-`ClassifierConfig` is a frozen dataclass; every threshold the classifier uses
-is a field. Validation (`ValueError`): `window_s > 0`; `warmup_s >= 0`; all
-fractions and minimums in `(0, 1]`; each trapped fraction no larger than the
-matching recovered fraction; `load_tolerance >= 0`; `healthy_grace_s >= 0`.
+`ClassifierConfig` is a frozen dataclass; every threshold the classifier uses is
+a field. Validation raises `ValueError` for: `window_s` or `baseline_window_s`
+not positive; `ttft_degraded_s`, `first_call_wait_degraded_s` or
+`min_time_after_trigger_s` negative; `never_started_degraded_fraction`,
+`improvement_min_fraction` or `hit_rate_drop_min` outside `(0, 1]`;
+`improvement_metrics` not a non-empty tuple of distinct names from
+`median_ttft_s`, `median_first_call_wait_s`, `never_started_fraction`.
 
-| Field | Default | Meaning (all provisional) |
+| Field | Default | Source |
 |---|---|---|
-| `warmup_s` | 600.0 | Seconds at run start excluded from the baseline window while the cache warms. |
-| `window_s` | 900.0 | Length of the tail window and of each rolling post-surge window. |
-| `baseline_sustain_min` | 0.8 | Minimum goodput/arrivals for a window to count as healthy (no-surge tail, surge baseline). |
-| `baseline_hit_rate_min` | 0.5 | Minimum prefix hit rate for a window to count as healthy. |
-| `goodput_recovered_fraction` | 0.8 | A post-surge window is ok when its sustain is at least this fraction of `S0`... |
-| `hit_rate_recovered_fraction` | 0.8 | ...and its hit rate is at least this fraction of `H0`. |
-| `goodput_trapped_fraction` | 0.5 | Trapped requires tail sustain below this fraction of `S0`... |
-| `hit_rate_trapped_fraction` | 0.6 | ...and tail hit rate below this fraction of `H0`. |
-| `load_tolerance` | 0.1 | Tail offered load more than this fraction above baseline means overload, not a trap. |
-| `healthy_grace_s` | 0.0 | A surge run that recovers within this many seconds of surge end is labelled healthy. |
-
-For scale: the blueprint's reported collapse (hit rate 0.95 to 0.27 is about
-0.28 of baseline; about 88% goodput loss is about 0.12 of baseline) sits well
-inside the default trapped fractions of 0.6 and 0.5. The defaults are
-deliberately loose; nothing beyond those two reported numbers calibrates them.
+| `window_s` | 1200.0 | paper* |
+| `ttft_degraded_s` | 5.0 | paper* |
+| `first_call_wait_degraded_s` | 300.0 | paper* |
+| `never_started_degraded_fraction` | 0.25 | paper* |
+| `improvement_min_fraction` | 0.25 | paper* threshold, our operationalisation |
+| `improvement_metrics` | `('median_ttft_s', 'median_first_call_wait_s', 'never_started_fraction')` | ours |
+| `hit_rate_drop_min` | 0.10 | paper* (absolute drop) |
+| `min_time_after_trigger_s` | 2100.0 | paper* |
+| `baseline_window_s` | 1200.0 | ours |
 
 ## Example
 
@@ -114,6 +132,7 @@ deliberately loose; nothing beyond those two reported numbers calibrates them.
 from trapdoor.classifier import ClassifierConfig, classify
 from trapdoor.sim import scenario, simulate
 
-result = classify(simulate(scenario('trapped', seed=0)), ClassifierConfig(load_tolerance=0.05))
+result = classify(simulate(scenario('trapped', seed=0)), ClassifierConfig(hit_rate_drop_min=0.15))
 print(result.label.value, '-', result.reason)
+print(result.pre_trigger_hit_rate, result.windows[-1].hit_rate, result.improvement)
 ```

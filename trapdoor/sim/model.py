@@ -1,9 +1,10 @@
 # The agent-session serving model: Poisson session arrivals, closed-loop
 # sessions with growing context, num_slots servers behind one FIFO call queue,
-# and a shared LRU prefix cache. See docs/simulator.md.
+# a partial-prefix cache with a hot shared prefix, and decode at an
+# inter-token latency that rises with busy slots. See docs/simulator.md.
 import random
 from collections import deque
-from typing import Deque, Dict, List
+from typing import Deque, Dict, List, Set
 
 from trapdoor.series import RunSeries
 from trapdoor.sim.cache import PrefixCache
@@ -13,15 +14,22 @@ from trapdoor.sim.metrics import BinRecorder
 
 
 class _Session:
-    __slots__ = ('sid', 'arrival', 'turns', 'calls_done', 'ideal_s', 'context')
+    __slots__ = ('sid', 'arrival', 'turns', 'calls_done', 'ideal_s', 'private',
+                 'started', 'submitted', 'in_surge', 'steps', 'ok_steps')
 
-    def __init__(self, sid: int, arrival: float, turns: int, context: int) -> None:
+    def __init__(self, sid: int, arrival: float, turns: int, private: int,
+                 in_surge: bool) -> None:
         self.sid = sid
         self.arrival = arrival
         self.turns = turns
         self.calls_done = 0
         self.ideal_s = 0.0
-        self.context = context  # prompt tokens of the next (or in-flight) call
+        self.private = private  # private prompt tokens of the next (or in-flight) call
+        self.started = False  # has the first call started service?
+        self.submitted = arrival  # submission time of the latest call
+        self.in_surge = in_surge
+        self.steps = 0  # decode steps so far
+        self.ok_steps = 0  # of which at an ITL within the SLO
 
 
 def offered_per_hour(config: SimConfig) -> List[float]:
@@ -32,30 +40,25 @@ def offered_per_hour(config: SimConfig) -> List[float]:
 
 class _Model:
     def __init__(self, config: SimConfig) -> None:
-        self.cfg = config
-        self.rng = random.Random(config.seed)
+        cfg = config
+        self.cfg = cfg
+        self.rng = random.Random(cfg.seed)
         self.loop = EventLoop()
-        self.cache = PrefixCache(config.cache_capacity_tokens)
-        self.rec = BinRecorder(config.bin_s, config.n_bins, config.slowdown_limit)
-        self.end = float(config.duration_s)
-        self.segments = config.rate_segments()
+        self.cache = PrefixCache(cfg.cache_capacity_tokens, cfg.shared_prefix_tokens,
+                                 cfg.cache_block_tokens)
+        self.rec = BinRecorder(cfg.bin_s, cfg.n_bins, cfg.slowdown_limit,
+                               cfg.itl_slo_s, cfg.itl_ok_fraction_min)
+        self.end = float(cfg.duration_s)
+        self.segments = cfg.rate_segments()
         self.sessions = {}  # type: Dict[int, _Session]
         self.queue = deque()  # type: Deque[int]
-        self.free_slots = config.num_slots
+        self.in_service = set()  # type: Set[int]
+        self.free_slots = cfg.num_slots
         self.next_sid = 0
         self.working_set = 0
-
-    # -- service-time model -------------------------------------------------
-    def service_time(self, prompt_tokens: int, cached_tokens: int) -> float:
-        cfg = self.cfg
-        return (prompt_tokens - cached_tokens) / cfg.prefill_tokens_per_s + cfg.decode_s
-
-    def warm_cached(self, calls_done: int) -> int:
-        """Prefix a call would find with a never-evicting cache: the previous prompt."""
-        if calls_done == 0:
-            return 0
-        prev = self.cfg.initial_context_tokens + (calls_done - 1) * self.cfg.context_growth_tokens
-        return prev if prev <= self.cfg.cache_capacity_tokens else 0
+        self.shared = cfg.shared_prefix_tokens
+        self.unloaded_itl = cfg.itl_s(1)
+        self.kill_at = cfg.kill_surge_sessions_at_s
 
     # -- arrivals ------------------------------------------------------------
     def next_arrival_time(self, now: float) -> float:
@@ -80,21 +83,30 @@ class _Model:
         if t < self.end:
             self.loop.schedule(t, self.on_arrival)
 
+    def in_surge_window(self, time: float) -> bool:
+        cfg = self.cfg
+        return cfg.has_surge and cfg.surge_start_s <= time < cfg.surge_end_s
+
     def on_arrival(self) -> None:
         cfg = self.cfg
         now = self.loop.now
         sid = self.next_sid
         self.next_sid += 1
         turns = self.rng.randint(cfg.turns_min, cfg.turns_max)
-        session = _Session(sid, now, turns, cfg.initial_context_tokens)
+        session = _Session(sid, now, turns, cfg.initial_context_tokens,
+                           self.in_surge_window(now))
         self.sessions[sid] = session
-        self.working_set += session.context
+        self.working_set += self.shared + session.private
         self.rec.record_arrival(now)
         self.submit_call(sid)
         self.schedule_next_arrival()
 
     # -- server ----------------------------------------------------------------
     def submit_call(self, sid: int) -> None:
+        session = self.sessions.get(sid)
+        if session is None:
+            return  # removed while in a gap: stale event
+        session.submitted = self.loop.now
         if self.free_slots > 0:
             self.free_slots -= 1
             self.start_call(sid)
@@ -102,36 +114,88 @@ class _Model:
             self.queue.append(sid)
 
     def start_call(self, sid: int) -> None:
-        session = self.sessions[sid]
-        now = self.loop.now
-        prompt = session.context
-        cached = min(self.cache.lookup(sid), prompt)
-        self.rec.record_call_start(now, prompt, cached)
-        duration = self.service_time(prompt, cached)
-        session.ideal_s += self.service_time(prompt, self.warm_cached(session.calls_done))
-        self.loop.schedule(now + duration, lambda: self.on_call_done(sid))
-
-    def on_call_done(self, sid: int) -> None:
         cfg = self.cfg
-        now = self.loop.now
+        rec = self.rec
         session = self.sessions[sid]
-        session.calls_done += 1
-        if session.calls_done >= session.turns:
-            self.working_set -= session.context
-            self.cache.release(sid)
-            del self.sessions[sid]
-            self.rec.record_completion(now, (now - session.arrival) / session.ideal_s)
-        else:
-            self.cache.store(sid, session.context)
-            session.context += cfg.context_growth_tokens
-            self.working_set += cfg.context_growth_tokens
-            gap = self.rng.expovariate(1.0 / cfg.gap_mean_s)
-            session.ideal_s += gap
-            self.loop.schedule(now + gap, lambda: self.submit_call(sid))
+        now = self.loop.now
+        private = session.private
+        cached_private = min(self.cache.lookup(sid), private)
+        rec.record_call_start(now, self.shared + private, self.shared + cached_private)
+        if not session.started:
+            session.started = True
+            rec.record_first_call_wait(now, now - session.arrival)
+        itl = cfg.itl_s(cfg.num_slots - self.free_slots)
+        prefill = (private - cached_private) / cfg.prefill_tokens_per_s
+        first_token = now + prefill + itl
+        killed_first = (self.kill_at is not None and session.in_surge
+                        and now < self.kill_at <= first_token)
+        if not killed_first:
+            rec.record_ttft(first_token, first_token - session.submitted)
+        out = cfg.output_tokens
+        session.steps += out
+        if itl <= cfg.itl_slo_s:
+            session.ok_steps += out
+        # Unloaded warm reference: the previous prompt cached, one busy slot.
+        warm_cached = 0
+        if session.calls_done:
+            warm_cached = min(self.cache.whole_blocks(private - cfg.context_growth_tokens),
+                              self.cache.private_capacity)
+        session.ideal_s += (private - warm_cached) / cfg.prefill_tokens_per_s \
+            + out * self.unloaded_itl
+        self.in_service.add(sid)
+        self.loop.schedule(now + prefill + out * itl, lambda: self.on_call_done(sid))
+
+    def release_slot(self) -> None:
         if self.queue:
             self.start_call(self.queue.popleft())
         else:
             self.free_slots += 1
+
+    def on_call_done(self, sid: int) -> None:
+        session = self.sessions.get(sid)
+        if session is None:
+            return  # removed while in service: stale event
+        cfg = self.cfg
+        now = self.loop.now
+        self.in_service.discard(sid)
+        session.calls_done += 1
+        if session.calls_done >= session.turns:
+            self.working_set -= self.shared + session.private
+            self.cache.release(sid)
+            del self.sessions[sid]
+            self.rec.record_departure(now, (now - session.arrival) / session.ideal_s,
+                                      session.ok_steps / float(session.steps))
+        else:
+            self.cache.store(sid, session.private)
+            session.private += cfg.context_growth_tokens
+            self.working_set += cfg.context_growth_tokens
+            gap = self.rng.expovariate(1.0 / cfg.gap_mean_s)
+            session.ideal_s += gap
+            self.loop.schedule(now + gap, lambda: self.submit_call(sid))
+        self.release_slot()
+
+    # -- control (a) -----------------------------------------------------------
+    def kill_surge_sessions(self) -> None:
+        """Remove every live session that arrived in the surge window."""
+        now = self.loop.now
+        victims = [sid for sid, s in self.sessions.items() if s.in_surge]
+        if not victims:
+            return
+        freed = 0
+        for sid in victims:
+            session = self.sessions.pop(sid)
+            self.working_set -= self.shared + session.private
+            self.cache.release(sid)
+            self.rec.record_removed(now)
+            if not session.started:
+                self.rec.record_never_started(session.arrival)
+            if sid in self.in_service:
+                self.in_service.discard(sid)
+                freed += 1
+        sessions = self.sessions
+        self.queue = deque(sid for sid in self.queue if sid in sessions)
+        for _ in range(freed):
+            self.release_slot()
 
     # -- run -----------------------------------------------------------------
     def sample_working_set(self, i: int) -> None:
@@ -140,18 +204,26 @@ class _Model:
     def run(self) -> RunSeries:
         cfg = self.cfg
         n = cfg.n_bins
-        # Samplers go in first so, at a bin edge, they run before any other
-        # event at that instant: the sample is the state at the end of bin i.
+        # Samplers and the kill go in first so, at the same instant, they run
+        # before any other event: a sample is the state at the end of bin i.
         for i in range(n - 1):
             self.loop.schedule(self.rec.bin_end(i), lambda i=i: self.sample_working_set(i))
+        if self.kill_at is not None:
+            self.loop.schedule(self.kill_at, self.kill_surge_sessions)
         self.schedule_next_arrival()
         self.loop.run(self.end)
         self.sample_working_set(n - 1)
+        for session in self.sessions.values():
+            if not session.started:
+                self.rec.record_never_started(session.arrival)
+        ref = cfg.reference_rate_per_s
         return self.rec.build(
             offered_per_hour(cfg),
             cfg.cache_capacity_tokens,
             surge_start_s=cfg.surge_start_s,
             surge_end_s=cfg.surge_end_s,
+            reference_rate_per_hour=None if ref is None else ref * 3600.0,
+            kill_surge_sessions_at_s=cfg.kill_surge_sessions_at_s,
             scenario=cfg.scenario,
             seed=cfg.seed,
         )
