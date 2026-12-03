@@ -2,7 +2,7 @@ import dataclasses
 
 import pytest
 
-from trapdoor.series import Label, RunSeries, cohort_goodput
+from trapdoor.series import Label, RunSeries, cohort_counts, cohort_goodput
 
 PER_BIN_FIELDS = (
     'offered_per_hour', 'arrivals_per_hour', 'never_started_per_hour', 'departures_per_hour',
@@ -153,3 +153,13 @@ def test_cohort_goodput_needs_cohorts_and_a_window():
     s = _series(goodput_by_arrival_per_hour=(0.0,) * 3)
     with pytest.raises(ValueError):
         cohort_goodput(s, 60.0, 60.0)
+
+
+def test_cohort_counts_sums_arrivals_completions_and_good():
+    s = _series(n=3, arrivals_per_hour=(60.0, 120.0, 60.0),
+                departures_by_arrival_per_hour=(60.0, 60.0, 0.0),
+                goodput_by_arrival_per_hour=(0.0, 60.0, 0.0))
+    assert cohort_counts(s, 0.0, 180.0) == pytest.approx(
+        {'arrivals': 4.0, 'completed': 2.0, 'good': 1.0})
+    with pytest.raises(ValueError):
+        cohort_counts(_series(), 0.0, 60.0)

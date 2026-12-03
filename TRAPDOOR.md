@@ -78,7 +78,7 @@ flowchart LR
 | Trap classifier | Python | Labels each run from windowed TTFT, first-call wait, never-started fraction and hit-rate time series (section 7.1 rule) |
 | Detector | Go or Python Prometheus exporter, Grafana dashboard | Publishes `W`, cliff estimate, and margin |
 | Gateway | Go; Envoy `ext_proc` or llm-d EPP plugin | Requires a session-ID header; policies are pluggable |
-| Simulator | Python (SimPy) | Must be calibrated against measured runs, not assumed |
+| Simulator | Python, standard library only (heapq event loop) | Must be calibrated against measured runs, not assumed |
 
 ### Gateway policy sketch
 
@@ -167,7 +167,7 @@ trapdoor/
   classifier/
   detector/              # Prometheus exporter, Grafana dashboard JSON
   gateway/               # Go, ext_proc / EPP plugin
-  sim/                   # SimPy model + calibration
+  sim/                   # discrete-event model + calibration
   results/               # raw results, or pointers to an archive
   Makefile               # make reproduce
 ```

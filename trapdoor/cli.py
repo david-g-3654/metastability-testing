@@ -5,12 +5,20 @@ import argparse
 import dataclasses
 import json
 import sys
-from typing import Optional, Sequence
+from typing import Callable, Optional, Sequence, Tuple
 
 from trapdoor.classifier import Classification, WindowStats, classify
-from trapdoor.series import RunSeries
+from trapdoor.series import RunSeries, cohort_counts
 from trapdoor.sweep import (DEFAULT_SCENARIOS, Runner, default_runner, format_table, run_sweep,
                             to_json)
+
+# (scenario, seed, duration_s) -> (run, its no-surge control), both duration_s long.
+CohortRunner = Callable[[str, int, float], Tuple[RunSeries, RunSeries]]
+# The paper's cohort (section 3.2): sessions arriving in the hour after the surge.
+COHORT_S = 3600.0
+DEFAULT_COHORT_DURATION_S = 14400.0
+# Below this completed fraction of the control's cohort, the run is too short.
+COHORT_FINISHED_MIN = 0.99
 
 _WINDOW_FIELDS = ('median_ttft_s', 'median_first_call_wait_s', 'never_started_fraction',
                   'hit_rate', 'arrivals_per_hour', 'departures_per_hour', 'goodput_per_hour')
@@ -40,6 +48,16 @@ def _build_parser() -> argparse.ArgumentParser:
     sweep.add_argument('--scenario', action='append', default=None,
                        help='preset to sweep; repeat for several (default: all presets)')
     sweep.add_argument('--json', action='store_true', help='print one JSON object instead of text')
+    cohort = sub.add_parser(
+        'cohort', help="goodput of the sessions arriving in the hour after the surge, "
+                       "against a no-surge control (the paper's measure)")
+    cohort.add_argument('--scenario', default='trapped',
+                        help='preset with a surge (default trapped)')
+    cohort.add_argument('--seed', type=int, default=0, help='random seed (default 0)')
+    cohort.add_argument('--duration', type=float, default=DEFAULT_COHORT_DURATION_S,
+                        help='run length in seconds for the run and its control, long enough '
+                             'for the cohort to finish (default %.0f)' % DEFAULT_COHORT_DURATION_S)
+    cohort.add_argument('--json', action='store_true', help='print one JSON object instead of text')
     return parser
 
 
@@ -131,7 +149,66 @@ def _sweep(args: argparse.Namespace, runner: Runner) -> int:
     return 0
 
 
-def main(argv: Optional[Sequence[str]] = None, runner: Optional[Runner] = None) -> int:
+def default_cohort_runner(name: str, seed: int, duration_s: float) -> Tuple[RunSeries, RunSeries]:
+    from dataclasses import replace
+
+    from trapdoor.sim import scenario, simulate
+    from trapdoor.sim.scenarios import without_surge
+
+    cfg = replace(scenario(name, seed), duration_s=duration_s)
+    return simulate(cfg), simulate(without_surge(cfg, 'control'))
+
+
+def _cohort(args: argparse.Namespace, cohort_runner: CohortRunner) -> int:
+    try:
+        series, control = cohort_runner(args.scenario, args.seed, args.duration)
+        if series.surge_end_s is None:
+            raise ValueError('scenario %r has no surge' % args.scenario)
+        start = series.surge_end_s
+        end = start + COHORT_S
+        if end > series.duration_s:
+            raise ValueError('run of %.0f s ends before the cohort [%.0f, %.0f) s does; '
+                             'raise --duration' % (series.duration_s, start, end))
+        run = cohort_counts(series, start, end)
+        base = cohort_counts(control, start, end)
+    except ValueError as exc:
+        print('error: %s' % exc, file=sys.stderr)
+        return 2
+    ratio = run['good'] / base['good'] if base['good'] > 0 else None
+    # In the control nearly every session completes; if many have not, the run
+    # is too short for the cohort to finish and the ratio understates both.
+    finished = base['completed'] / base['arrivals'] if base['arrivals'] > 0 else None
+    short = finished is not None and finished < COHORT_FINISHED_MIN
+    out = {
+        'scenario': args.scenario,
+        'seed': args.seed,
+        'duration_s': series.duration_s,
+        'cohort_start_s': start,
+        'cohort_end_s': end,
+        'run': dict((k, round(v, 4)) for k, v in run.items()),
+        'control': dict((k, round(v, 4)) for k, v in base.items()),
+        'goodput_over_control': _round(ratio),
+        'control_completed_fraction': _round(finished),
+        'run_too_short': short,
+    }
+    if args.json:
+        print(json.dumps(out, sort_keys=True))
+        return 0
+    print('scenario: %s (seed %d), cohort: arrivals in [%.0f, %.0f) s, runs of %.0f s'
+          % (args.scenario, args.seed, start, end, series.duration_s))
+    print('  %-10s %10s %10s %10s' % ('', 'arrivals', 'completed', 'good'))
+    for tag, c in (('run', run), ('control', base)):
+        print('  %-10s %10.0f %10.0f %10.0f' % (tag, c['arrivals'], c['completed'], c['good']))
+    print('  goodput over control: %s' % ('n/a' if ratio is None else '%.3f' % ratio))
+    print('  Sessions still live at run end count as not good.')
+    if short:
+        print('  warning: only %.0f of %.0f control sessions completed by run end; '
+              'raise --duration' % (base['completed'], base['arrivals']))
+    return 0
+
+
+def main(argv: Optional[Sequence[str]] = None, runner: Optional[Runner] = None,
+         cohort_runner: Optional[CohortRunner] = None) -> int:
     parser = _build_parser()
     try:
         args = parser.parse_args(list(argv) if argv is not None else None)
@@ -142,5 +219,7 @@ def main(argv: Optional[Sequence[str]] = None, runner: Optional[Runner] = None) 
         return _run(args, run_fn)
     if args.command == 'sweep':
         return _sweep(args, run_fn)
+    if args.command == 'cohort':
+        return _cohort(args, cohort_runner if cohort_runner is not None else default_cohort_runner)
     parser.print_help(sys.stderr)
     return 2

@@ -112,18 +112,41 @@ class RunSeries:
         return len(self.t) * self.bin_s
 
 
+
+def _whole_bin_count(series: RunSeries, values: Tuple[float, ...], start_s: float,
+                     end_s: float) -> float:
+    scale = series.bin_s / 3600.0
+    return sum(v * scale for t, v in zip(series.t, values)
+               if t >= start_s and t + series.bin_s <= end_s)
+
+
 def cohort_goodput(series: RunSeries, start_s: float, end_s: float) -> float:
     """Sessions that arrived in [start_s, end_s) and completed good by run end.
 
     A count, not a rate. Compare it with the same cohort of a no-surge control
-    run, as the paper does: the run must last long enough for the cohort to
-    finish, since a session still live at run end does not count.
+    run, as the paper does (section 3.2): the run must last long enough for the
+    cohort to finish, since a session still live at run end does not count.
     Only bins that lie wholly inside [start_s, end_s) are counted.
     """
     if series.goodput_by_arrival_per_hour is None:
         raise ValueError('series has no arrival-cohort goodput')
     if not end_s > start_s:
         raise ValueError('need end_s > start_s')
-    scale = series.bin_s / 3600.0
-    return sum(g * scale for t, g in zip(series.t, series.goodput_by_arrival_per_hour)
-               if t >= start_s and t + series.bin_s <= end_s)
+    return _whole_bin_count(series, series.goodput_by_arrival_per_hour, start_s, end_s)
+
+
+def cohort_counts(series: RunSeries, start_s: float, end_s: float) -> dict:
+    """Arrivals, completions and good completions of the sessions arriving in [start_s, end_s).
+
+    Counts, over whole bins only; see cohort_goodput.
+    """
+    if series.goodput_by_arrival_per_hour is None or series.departures_by_arrival_per_hour is None:
+        raise ValueError('series has no arrival-cohort goodput')
+    if not end_s > start_s:
+        raise ValueError('need end_s > start_s')
+    return {
+        'arrivals': _whole_bin_count(series, series.arrivals_per_hour, start_s, end_s),
+        'completed': _whole_bin_count(series, series.departures_by_arrival_per_hour,
+                                      start_s, end_s),
+        'good': _whole_bin_count(series, series.goodput_by_arrival_per_hour, start_s, end_s),
+    }

@@ -37,11 +37,20 @@ python3 -m trapdoor run --scenario healthy
 python3 -m trapdoor run --scenario recovering --seed 1 --json
 python3 -m trapdoor sweep --seeds 10 --scenario trapped --scenario healthy
 python3 -m trapdoor sweep            # all presets, seeds 0..49
+python3 -m trapdoor cohort           # trapped goodput against a no-surge control
 ```
 
 `run` prints the label, the reason, the statistics of the final two windows,
 the pre-trigger hit rate, the improvement figure and the tail departure rate
 (also as a fraction of the reference overload rate when the run knows it).
+
+`cohort` takes the paper's goodput measure (section 3.2): the sessions arriving
+in the hour after the surge, run and no-surge control both 14 400 s long
+(`--duration`) so the cohort can finish. It prints arrivals, completions and
+good sessions for each, and the run's goodput as a fraction of the control's.
+For `trapped` that fraction is 0, a known gap (see
+[docs/simulator.md](docs/simulator.md)). It warns when the control's cohort
+has not finished by run end.
 
 From Python:
 
@@ -59,17 +68,21 @@ print(killed.label.value)
 ## Tests
 
 ```
-python3 -m pytest -q            # full suite, about 7 s
+python3 -m pytest -q            # full suite, about 15 s
+python3 scripts/measure_lref.py # the λref capacity and run-length measurements, about 30 s
 ```
 
 `pytest.ini` disables an unrelated third-party pytest plugin (`dash`) that fails
-to load on some machines; drop `-p no:dash` if you do not have it.
+to load on some machines; `-p no:dash` is harmless where it is not installed.
+
+CI (`.github/workflows/tests.yml`) runs the suite on Python 3.9 and 3.12, and
+the measurement script with `--quick`, on every push to `master` and every pull
+request.
 
 ## Requirements
 
-Python 3.9 or newer. No third-party runtime dependencies: the blueprint's SimPy
-simulator is replaced by a small standard-library event loop. pytest is needed
-only to run the tests.
+Python 3.9 or newer. No third-party runtime dependencies: the simulator runs on
+a small standard-library event loop. pytest is needed only to run the tests.
 
 ## Caveats
 
@@ -92,3 +105,7 @@ only to run the tests.
 - As a production alert: the classifier works on whole runs after the fact.
 - For workloads without shared, reusable prefixes, where the trap mechanism
   does not apply.
+
+## Licence
+
+Apache License 2.0; see [LICENSE](LICENSE).

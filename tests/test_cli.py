@@ -1,3 +1,4 @@
+import dataclasses
 import json
 
 import pytest
@@ -182,3 +183,68 @@ def test_sweep_rejects_bad_seed_count(value, capsys):
 
 def test_no_fail_on_flag(capsys):
     assert main(['sweep', '--fail-on', 'trapped'], runner=fake_runner) == 2
+
+
+# -- cohort ------------------------------------------------------------------------
+
+def _cohort_series(good, completed, surge=True, n=120):
+    # 7200 s, bin 60 s, surge [1800, 2400); 60 arrivals/h, so 60 in the cohort hour.
+    base = _fake_series('trapped' if surge else 'healthy', 0)
+    return dataclasses.replace(
+        base, arrivals_per_hour=(60.0,) * n,
+        departures_by_arrival_per_hour=(completed,) * n,
+        goodput_by_arrival_per_hour=(good,) * n)
+
+
+def _fake_cohort_runner(run, control):
+    calls = []
+
+    def runner(name, seed, duration_s):
+        calls.append((name, seed, duration_s))
+        return run, control
+    runner.calls = calls
+    return runner
+
+
+def test_cohort_text_reports_run_control_and_ratio(capsys):
+    runner = _fake_cohort_runner(_cohort_series(6.0, 30.0), _cohort_series(60.0, 60.0, False))
+    assert main(['cohort', '--seed', '2', '--duration', '7200'], cohort_runner=runner) == 0
+    assert runner.calls == [('trapped', 2, 7200.0)]
+    out = capsys.readouterr().out
+    assert 'arrivals in [2400, 6000) s' in out
+    assert 'goodput over control: 0.100' in out
+    assert 'warning' not in out
+
+
+def test_cohort_json_and_short_run_warning(capsys):
+    runner = _fake_cohort_runner(_cohort_series(0.0, 0.0), _cohort_series(30.0, 30.0, False))
+    assert main(['cohort', '--json'], cohort_runner=runner) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert data['run'] == {'arrivals': 60.0, 'completed': 0.0, 'good': 0.0}
+    assert data['control'] == {'arrivals': 60.0, 'completed': 30.0, 'good': 30.0}
+    assert data['goodput_over_control'] == 0.0
+    assert data['control_completed_fraction'] == 0.5 and data['run_too_short'] is True
+    assert main(['cohort'], cohort_runner=runner) == 0
+    assert 'warning: only 30 of 60 control sessions completed' in capsys.readouterr().out
+
+
+def test_cohort_rejects_no_surge_or_short_run(capsys):
+    control = _cohort_series(60.0, 60.0, False)
+    assert main(['cohort'], cohort_runner=_fake_cohort_runner(control, control)) == 2
+    assert 'has no surge' in capsys.readouterr().err
+    full = _cohort_series(0.0, 0.0)
+    short = dataclasses.replace(
+        full, t=full.t[:90], **dict((f, getattr(full, f)[:90]) for f in (
+            'offered_per_hour', 'arrivals_per_hour', 'never_started_per_hour',
+            'departures_per_hour', 'goodput_per_hour', 'removed_per_hour', 'hit_rate', 'ttft_s',
+            'first_call_wait_s', 'working_set_tokens', 'departures_by_arrival_per_hour',
+            'goodput_by_arrival_per_hour')))
+    assert main(['cohort'], cohort_runner=_fake_cohort_runner(short, control)) == 2
+    assert 'raise --duration' in capsys.readouterr().err
+
+
+def test_cohort_default_runner_on_the_simulator(capsys):
+    assert main(['cohort', '--json']) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert data['run']['good'] == 0.0  # the known gap, docs/simulator.md
+    assert data['control']['good'] == data['control']['arrivals'] > 0

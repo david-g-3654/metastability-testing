@@ -113,16 +113,17 @@ Modules:
 The paper's λref is the overload rate measured without a surge, and its runs
 start at half of it. Ours is the same kind of quantity (an overload rate, not
 the pre-surge rate), but computed analytically. Measured with a cache too large
-to thrash and no surge, call throughput with every slot busy is 1.00 to 1.01
-times λref (seeds 0 to 2). **So λref matches the model's capacity.** The 10 to
+to thrash and arrivals well above λref, call throughput with every slot busy
+is 1.00 to 1.01 times λref (seeds 0 to 2). **So λref matches the model's capacity.** The 10 to
 13 % gap reported earlier came from rounding the decoder count in the fixed
 point.
 
 Overload just above λref takes hours to show, because the queue grows slowly.
 At 1.03 λref, 2 of 6 seeds end overloaded in a 12 000 s run and 5 of 6 in a
-72 000 s run (the sixth ends recovering, still degraded). From 1.15 λref every
+72 000 s run (the sixth is labelled recovering). From 1.15 λref every
 seed is overloaded within 12 000 s. A label near λref therefore depends on the
-run length as much as on the rate.
+run length as much as on the rate. `python3 scripts/measure_lref.py` reproduces
+both measurements (about 30 s).
 
 ## Presets
 
