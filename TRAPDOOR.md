@@ -33,16 +33,28 @@ All of the above are 2026 preprints, not peer reviewed, and the numbers come fro
 
 ## 3. The gap
 
+Re-checked 2026-12-03 (rows marked *not re-checked* are from the original brief).
+
 | Existing work | What it does | What it lacks |
 |---|---|---|
-| kubernetes-sigs/inference-perf (v0.7.x) | Replays agentic session traces with tool gaps | Measures capacity, not surge-and-recover hysteresis. No trap classification. |
-| AgentPerfBench (arXiv 2609.34683) | Workload and telemetry framework | No metastability protocol, no controller |
-| ARIES (arXiv 2607.29069, open source) | Workload and telemetry framework | No metastability protocol, no controller |
-| llm-d router issue #2964 | Ports ThunderAgent session-level admission into the llm-d router | WIP/alpha. Its own cost note says some sessions wait minutes before admission. |
-| BASIN controller | Working-set admission | No code release found (unconfirmed) |
-| KV-demand budgeter (2611.13412) | Budgeting plus parking | No code release found (unconfirmed) |
+| kubernetes-sigs/inference-perf (v0.7.1, 2026-11-28) | Replays agentic session traces with tool gaps, including TraceLab traces (#857). Session-replay stages bounded by duration (#768), per-session KV hit rate (#715), incomplete sessions reported (#786). | Measures capacity, not surge-and-recover hysteresis. No trap classification. No open issue or PR on surges or metastability. |
+| llm-d router, `thunder-agent` plugin (shipped in v1.0.0, 2026-10-16) | Ports ThunderAgent session-level admission: a session manager, a scorer that keeps a session on the pod holding its KV, and a per-pod admission gate that pauses turns (#2968, #3052, #3076). Open: per-session context footprint per endpoint (#4191), resuming a paused session on another pod (#4251). Tracking issue #2964 is still open. | By the maintainer's review on #2964: single-backend only (paused sessions resume on their own pod until #4251 lands); the ledger is per router replica, so N replicas can over-admit up to N times; "pause" only changes the ledger, nothing is evicted in vLLM. Admission control only: no surge test and no trap detection. |
+| ThunderAgent (arXiv 2602.13692; ThunderAgent-org/ThunderAgent, active) | Program-aware agentic inference system; the basis of the llm-d plugin | Not checked for surge behaviour |
+| CONCUR (arXiv 2601.22705, ICML 2026) | Agent-level admission for agentic *batch* inference: AIMD on KV usage and hit rate to stop "middle-phase thrashing" | Batch, not online surges; no metastability protocol. No code found. |
+| AgentPerfBench (arXiv 2609.34683) | Workload and telemetry framework | No metastability protocol, no controller (*not re-checked*) |
+| ARIES (arXiv 2607.29069, open source) | Workload and telemetry framework | No metastability protocol, no controller (*not re-checked*) |
+| BASIN controller (arXiv 2611.02543) | Working-set admission | No code release found: arXiv v1 only, no code link on the listing or in the paper, nothing on GitHub. The paper cites llm-d #2964. |
+| KV-demand budgeter (arXiv 2611.13412) | Budgeting plus parking | No code release found: arXiv v1 only, no code link on the listing or in the paper. |
 
-**Before starting, spend a day re-checking** the llm-d issue tracker, inference-perf releases, and arXiv for a BASIN or budgeter code drop. This area moves quickly.
+**What this changes.** The admission side of the gap has narrowed: llm-d now
+ships per-pod session admission with pausing in a release, and is building the
+footprint tracking and cross-pod resume that a working-set budget needs. A
+separate Trapdoor gateway is now low value; contributing to `thunder-agent`
+(for example, a cross-replica ledger) is the better route. The test side is
+still open: nobody ships a surge-and-recover protocol, a trap classifier or a
+working-set-versus-cliff detector. `thunder-agent` also gives the harness its
+first concrete question: does an llm-d v1.0 deployment with `thunder-agent`
+avoid the trap that the same deployment without it falls into?
 
 ---
 
@@ -147,7 +159,7 @@ flowchart LR
 
 | Risk | Mitigation |
 |---|---|
-| llm-d, NVIDIA Dynamo, SGLang or the BASIN authors ship the controller first | Lead with the harness and detector, which nobody has shipped. Treat an upstream merge as success. |
+| llm-d, NVIDIA Dynamo, SGLang or the BASIN authors ship the controller first | Partly happened: llm-d v1.0.0 ships `thunder-agent` admission (see section 3). Lead with the harness and detector, which nobody has shipped, and use `thunder-agent` as a test target. Treat an upstream merge as success. |
 | GPU cost | Do as much as possible in the simulator; keep the measured sweep small and pre-registered. |
 | Simulator fidelity is poor | Publish the calibration error; don't claim results the simulator alone produced. |
 | The effect doesn't reproduce on small hardware | Find out in weeks 3–4, before building the gateway. |
@@ -197,10 +209,13 @@ trapdoor/
 - Pre-registration example. arXiv 2611.08902. https://arxiv.org/abs/2611.08902
 - kubernetes-sigs/inference-perf. https://github.com/kubernetes-sigs/inference-perf
 - llm-d router issue #2964. https://github.com/llm-d/llm-d-router/issues/2964
+- llm-d router v1.0.0 release (ships `thunder-agent`). https://github.com/llm-d/llm-d-router/releases/tag/v1.0.0
+- ThunderAgent. arXiv 2602.13692. https://github.com/ThunderAgent-org/ThunderAgent
+- Chen et al. *CONCUR.* arXiv 2601.22705, ICML 2026. https://arxiv.org/abs/2601.22705
 
 ### Unverified items to confirm
 
-- Whether BASIN or the 2611.13412 budgeter has released code
+- Whether BASIN or the 2611.13412 budgeter has released code (none found on 2026-12-03; re-check before any controller work)
 - Whether the trapped regime reproduces on a single 24–80 GB GPU
 
 ### Confirmed
