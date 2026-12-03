@@ -32,7 +32,7 @@ def run(name, seed, duration_s=None):
     return _CACHE[key]
 
 
-# The paper's goodput measure (section 5): sessions that arrive in the hour
+# The paper's goodput measure (section 3.2): sessions that arrive in the hour
 # after the surge, against the same hour of a no-surge control. Runs last long
 # enough for both cohorts to finish (a healthy session lasts 15-20 minutes).
 COHORT_S = 3600.0

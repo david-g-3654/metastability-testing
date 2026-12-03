@@ -51,7 +51,7 @@ Bin `i` covers `[i*bin_s, (i+1)*bin_s)`. Counts are scaled by `3600/bin_s`.
 - `arrivals_per_hour` counts sessions that arrived in the bin.
 - `departures_per_hour` counts sessions that completed in the bin.
 - `goodput_per_hour` counts the departures that meet the goodput definition above.
-- `departures_by_arrival_per_hour` and `goodput_by_arrival_per_hour` charge the same departures to the bin the session **arrived** in. They are the arrival cohorts behind the paper's goodput measure (§5: sessions arriving in the hour after the surge, against the same hour of a no-surge control). A session still live at run end, or removed, counts in neither, so a run must last long enough for the cohort to finish. `trapdoor.series.cohort_goodput(series, start_s, end_s)` sums the cohort over whole bins. These two fields are optional in `RunSeries` (None when a producer does not record them); the simulator always fills them.
+- `departures_by_arrival_per_hour` and `goodput_by_arrival_per_hour` charge the same departures to the bin the session **arrived** in. They are the arrival cohorts behind the paper's goodput measure (§3.2: sessions arriving in the hour after the surge, against the same hour of a no-surge control). A session still live at run end, or removed, counts in neither, so a run must last long enough for the cohort to finish. `trapdoor.series.cohort_goodput(series, start_s, end_s)` sums the cohort over whole bins. These two fields are optional in `RunSeries` (None when a producer does not record them); the simulator always fills them.
 - `removed_per_hour` counts sessions removed by the kill.
 - `hit_rate` is cached tokens over prompt tokens for calls that start in the bin. The shared prefix counts as cached. It is `None` when no call starts in the bin.
 - `working_set_tokens` is W = N * c_mean at the end of the bin: the sum of full context (shared + private) over live sessions. It counts the shared prefix once per session, so it overstates what the cache holds by (N-1) × `shared_prefix_tokens`.
@@ -113,12 +113,16 @@ Modules:
 The paper's λref is the overload rate measured without a surge, and its runs
 start at half of it. Ours is the same kind of quantity (an overload rate, not
 the pre-surge rate), but computed analytically. Measured with a cache too large
-to thrash and no surge (12 000 s runs, seeds 0 to 7), the system is overloaded
-for 1 of 8 seeds at 1.00 λref, 7 of 8 at 1.05 and 1.10 λref, and every seed from
-1.15 λref. **So our λref is about 5 to 10 % below the measured overload rate.**
-Most of the 10 to 13 % gap reported earlier came from rounding the decoder count
-in the fixed point, not from the model. The fractions quoted here are therefore
-close to fractions of the measured overload rate.
+to thrash and no surge, call throughput with every slot busy is 1.00 to 1.01
+times λref (seeds 0 to 2). **So λref matches the model's capacity.** The 10 to
+13 % gap reported earlier came from rounding the decoder count in the fixed
+point.
+
+Overload just above λref takes hours to show, because the queue grows slowly.
+At 1.03 λref, 2 of 6 seeds end overloaded in a 12 000 s run and 5 of 6 in a
+72 000 s run (the sixth ends recovering, still degraded). From 1.15 λref every
+seed is overloaded within 12 000 s. A label near λref therefore depends on the
+run length as much as on the rate.
 
 ## Presets
 
@@ -129,7 +133,7 @@ All presets use `bin_s = 60`.
 | `trapped` | Surge x5 over [1800, 2400) s, then the base rate again. 6000 s. | The surge pushes the private footprint past the cache. LRU then evicts exactly the sessions that are next in the FIFO queue. Calls run mostly cold, TTFT reaches minutes, and the backlog keeps the footprint above the cliff at the base rate. |
 | `healthy` | Trapped without the surge. | Same workload, below the cliff. |
 | `recovering` | Cache 1e9 (cannot thrash), surge [1800, 3000) s. 6000 s. | The backlog drains at the warm rate. The run ends mid-recovery: W1 is degraded, and W2 is either not degraded or has improved by at least 25 %. |
-| `overloaded` | Cache 1e9, `surge_factor = post_surge_factor = 2.8`. | A permanent step at 1800 s to 1.4 λref, about 1.3 times the measured overload onset (1.05 to 1.10 λref). The multiplier was set against the rounded λref; it still gives `overloaded` on all 50 sweep seeds. The queue grows while the hit rate stays at about 0.95, so it is overloaded with cache reuse retained, not trapped. |
+| `overloaded` | Cache 1e9, `surge_factor = post_surge_factor = 2.8`. | A permanent step at 1800 s to 1.4 λref, far enough above capacity that the queue builds within the 6000 s run (just above λref it takes hours, see "λref scale"). The multiplier was set against the rounded λref; it still gives `overloaded` on all 50 sweep seeds. The queue grows while the hit rate stays at about 0.95, so it is overloaded with cache reuse retained, not trapped. |
 | `kill_surge_sessions` | Trapped plus a kill at 3000 s. | |
 | `post_surge_low` / `post_surge_high` | Trapped with post-surge arrivals at 0.1 / 0.2 λref. 15 000 s for both. | The drain at 0.1 λref takes 2 to 3 hours, so these runs are longer. |
 
@@ -148,8 +152,8 @@ Each run takes about 0.1 to 0.3 s: healthy 0.16, trapped 0.13, recovering 0.32, 
 | Left alone (40 020 s runs) | The last surge session leaves at about 33 700 s (seed 0), and the number of live base sessions keeps rising after that (2 613 to 3 056 at seed 0). The trap sustains itself without the surge cohort (tested for seeds 0 to 2). |
 | Kill | At 3000 s (surge_end + 600 s). Median TTFT is about 160 to 170 s in the bin before the kill, 1.2 to 14 s in the kill bin itself, and 1.2 s from the next bin on. The tested bound `KILL_RECOVERY_BOUND_S` is 300 s. A kill at the end of the burst (2400 s), as in the paper, also recovers at once for seeds 0 to 2. |
 | 0.1 λref post-surge | Recovers in every seed. The last degraded bin is at 10 680 to 12 600 s, so 2.3 to 2.8 hours after the surge. |
-| 0.15 λref | Recovers for seeds 0 to 5 over 30 000 s; the last degraded bin is at 12 900 to 19 680 s. Within 15 000 s, 5 of the 6 seeds are still trapped. |
-| 0.2 λref post-surge | Stays trapped for seeds 0 to 5 over 30 000 s. |
+| 0.15 λref | The label depends on run length. In a 15 000 s run, 5 of 6 seeds are trapped; in a 30 000 s run, all 6 recover (last degraded bin at 12 900 to 19 680 s). |
+| 0.2 λref post-surge | Trapped for seeds 0 to 5 in a 30 000 s run. |
 | Threshold relation | 0.1 < d < 0.2 for each seed. This is priority (1), and it also mirrors the paper's 0.1 / 0.2 (priority (2)). d is below the paper's 0.20 to 0.31 band (priority (3) not met). |
 
 In this model the measured d is at or just below the arrival rate at which the trap stops draining, which lies between 0.15 and 0.2 λref. Under FIFO processor sharing, a growing population spreads call throughput over many partly finished sessions, so departures lag the call throughput. In the paper, d is at or above 0.2 while 0.2 λref stays trapped. That is a difference we do not fully reproduce.
@@ -159,7 +163,7 @@ In this model the measured d is at or just below the arrival rate at which the t
 - **Kill timing.** The paper's real-system kill (§3.3) happened at the end of the burst (minute 25). The `kill_surge_sessions` intervention kills at `surge_end + 600 s`; a kill at surge end also recovers here (see the table). In this model class, killing the surge cohort helps only while the sessions left alive (pre-surge plus post-surge arrivals) fit under the cliff. A much later kill would leave the trap in place.
 - **Trap onset is faster than the paper's.** The trap forms during the surge here (TTFT 29 to 51 s at surge end, against about 9 s in the paper).
 - **Trapped goodput is 0 by the paper's measure** (a known gap). Every session arriving after the surge misses the slowdown limit, where the paper's real run kept about 12 % of the control. The trap here is deeper than the paper's: departures fall to about a third of arrivals, so the backlog and the waits grow without bound. `test_trapped_cohort_keeps_some_goodput` is a strict xfail that records this; it will fail once the model keeps some goodput, as a prompt to update this page. We are not tuning toward 12 % until there is real-system data to tune against.
-- **λref is analytic**, about 5 to 10 % below the measured overload rate (see "λref scale").
+- **λref is analytic.** It matches the measured capacity, but overload just above it takes hours to show, so labels near λref depend on run length (see "λref scale").
 - **No chunked-prefill interference.** Calls that are prefilling do not slow decode at all. In a real engine that mixes prefill and decode in one batch, prefill raises ITL, so the ITL half of goodput is optimistic here. It does not matter for the trapped cohort, which already fails on slowdown.
 - Short Poisson windows are noisy: sessions last 15 to 25 minutes, so in a single 20-minute window departures can differ from arrivals by about 20 %. The healthy regime test therefore checks goodput against departures in the final window and departures against arrivals from 1800 s to the end, rather than goodput against arrivals in one window.
 - No admission control, preemption or KV pinning of running requests. Prefill runs at a fixed per-slot rate, and decode slowdown is captured only through ITL.

@@ -116,7 +116,9 @@ def test_series_metadata_and_bins():
     assert k.kill_surge_sessions_at_s == intervention('kill_surge_sessions').kill_surge_sessions_at_s
 
 
-def test_offered_matches_configured_schedule_exactly():
+def test_offered_matches_configured_schedule():
+    # Equal up to float rounding: offered is (base * factor) * 3600, the check
+    # (base * 3600) * factor.
     s = _run('trapped', 0)
     cfg = scenario('trapped', 0)
     base = cfg.base_rate_per_s * 3600.0

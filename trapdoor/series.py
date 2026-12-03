@@ -74,7 +74,7 @@ class RunSeries:
     kill_surge_sessions_at_s: Optional[float] = None
     scenario: str = ''
     seed: Optional[int] = None
-    # Arrival cohorts, the paper's goodput measure (section 5): of the sessions that
+    # Arrival cohorts, the paper's goodput measure (section 3.2): of the sessions that
     # arrived in the bin, those that completed by run end, and those of them that
     # met both goodput SLOs. Sessions still live at run end, or removed, count in
     # neither. Optional: None when the producer does not record cohorts.

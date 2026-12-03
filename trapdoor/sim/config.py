@@ -169,8 +169,10 @@ class SimConfig:
             decode = mean_turns * self.output_tokens * itl
             return self.itl_s(self.num_slots * decode / (prefill + decode)) - itl
 
-        # excess(itl_idle_s) >= 0 and excess(itl_full_s) <= 0, and excess falls
-        # as itl rises, so bisect for the root.
+        # itl_s stays within [itl_idle_s, itl_full_s], so excess(itl_idle_s) >= 0
+        # and excess(itl_full_s) <= 0: a root lies between them, and bisection
+        # finds one. For the defaults the root is unique; a steep itl_power
+        # could give several, and bisection then returns one of them.
         lo, hi = self.itl_idle_s, self.itl_full_s
         for _ in range(200):
             mid = 0.5 * (lo + hi)

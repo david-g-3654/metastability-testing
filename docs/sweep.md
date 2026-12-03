@@ -14,7 +14,7 @@ python3 -m trapdoor sweep [--seeds N] [--scenario NAME ...] [--json]
   (`healthy`, `recovering`, `overloaded`, `trapped`) in that order.
 - `--json`: one JSON object, `{"seeds": N, "scenarios": {name: {"n", "counts",
   "trapped", "p_trapped", "wilson95": [lo, hi]}}}`.
-- Exit status 0 on success, 2 on an unknown scenario, a bad `--seeds`, or a run
+- Exit status 0 when every run completed, whatever the labels; 2 on an unknown scenario, a bad `--seeds`, or a run
   the classifier rejects. There is deliberately no `--fail-on` flag.
 
 The logic lives in `trapdoor/sweep.py` (`run_sweep(seeds, scenarios, runner,
@@ -37,7 +37,10 @@ describe the model's presets, not any real system.
   re-run after λref stopped rounding the decoder count (761.6/h to 817.2/h, so
   every preset's rates rose by about 7 %)
 - Run time: 49.4 s wall clock for all 200 runs
-- Exit status: 0
+- Exit status: 0. This says only that every run completed and was classified.
+  The sweep exits 0 whatever the labels are (there is no `--fail-on`), so read
+  the table, not the exit status: seed 21 below is mislabelled and the run still
+  exits 0.
 
 ```
 seeds 0..49
