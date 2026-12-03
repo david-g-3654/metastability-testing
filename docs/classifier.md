@@ -127,6 +127,9 @@ label for the current presets, but each matters for later work:
   window (`H0` over `baseline_window_s`), so it can label a single run. The
   `healthy` preset is the matching no-surge control for `trapped` (same
   workload and schedule without the surge) and can be used for that comparison.
+  The simulator now records goodput by arrival cohort, so the paper's goodput
+  measure can be taken against that control (`cohort_goodput`, see
+  [simulator.md](simulator.md)); the labels still use the single-run rules.
 
 ## Configuration
 

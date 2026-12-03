@@ -137,8 +137,12 @@ class SimConfig:
     def n_bins(self) -> int:
         return int(round(self.duration_s / self.bin_s))
 
-    def itl_s(self, busy: int) -> float:
-        """Inter-token latency of a call that starts with `busy` slots busy (itself included)."""
+    def itl_s(self, busy: float) -> float:
+        """Inter-token latency with `busy` calls decoding (the call itself included).
+
+        The model passes whole counts; warm_saturation_itl_s passes a mean, which
+        need not be a whole number.
+        """
         frac = min(max(busy, 0), self.num_slots) / float(self.num_slots)
         return self.itl_idle_s + (self.itl_full_s - self.itl_idle_s) * frac ** self.itl_power
 
@@ -154,18 +158,27 @@ class SimConfig:
 
         Only decoding calls set the ITL, and in a saturated warm system the share
         of slots decoding equals decode time / total slot time of a mean session.
-        That share depends on the ITL itself, so iterate to the fixed point.
+        That share depends on the ITL itself, so solve for the fixed point. The
+        mean number of decoding calls is not a whole number, so it is not rounded:
+        rounding moved lambda_ref by about 7 %.
         """
         mean_turns = (self.turns_min + self.turns_max) / 2.0
         prefill = self.warm_session_work_s(0.0)
-        itl = self.itl_full_s
-        for _ in range(200):
+
+        def excess(itl: float) -> float:
             decode = mean_turns * self.output_tokens * itl
-            nxt = self.itl_s(int(round(self.num_slots * decode / (prefill + decode))))
-            if abs(nxt - itl) < 1e-12:
-                break
-            itl = nxt
-        return itl
+            return self.itl_s(self.num_slots * decode / (prefill + decode)) - itl
+
+        # excess(itl_idle_s) >= 0 and excess(itl_full_s) <= 0, and excess falls
+        # as itl rises, so bisect for the root.
+        lo, hi = self.itl_idle_s, self.itl_full_s
+        for _ in range(200):
+            mid = 0.5 * (lo + hi)
+            if excess(mid) > 0:
+                lo = mid
+            else:
+                hi = mid
+        return 0.5 * (lo + hi)
 
     def warm_critical_rate_per_s(self) -> float:
         """lambda_ref: session rate at which a warm cache keeps every slot busy."""

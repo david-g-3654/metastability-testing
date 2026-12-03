@@ -173,7 +173,8 @@ class _Model:
             self.cache.release(sid)
             del self.sessions[sid]
             self.rec.record_departure(now, (now - session.arrival) / session.ideal_s,
-                                      session.ok_steps / float(session.steps))
+                                      session.ok_steps / float(session.steps),
+                                      session.arrival)
         else:
             self.cache.store(sid, session.private)
             session.private += cfg.context_growth_tokens

@@ -2,7 +2,7 @@ import dataclasses
 
 import pytest
 
-from trapdoor.series import Label, RunSeries
+from trapdoor.series import Label, RunSeries, cohort_goodput
 
 PER_BIN_FIELDS = (
     'offered_per_hour', 'arrivals_per_hour', 'never_started_per_hour', 'departures_per_hour',
@@ -41,6 +41,7 @@ def test_valid_series_defaults_and_duration():
     assert s.reference_rate_per_hour is None
     assert s.kill_surge_sessions_at_s is None
     assert s.scenario == '' and s.seed is None
+    assert s.departures_by_arrival_per_hour is None and s.goodput_by_arrival_per_hour is None
 
 
 def test_series_is_frozen():
@@ -131,3 +132,24 @@ def test_label_values():
     assert [label.value for label in Label] == ['healthy', 'recovering', 'overloaded', 'trapped']
     assert Label('trapped') is Label.TRAPPED
     assert Label.HEALTHY == 'healthy'
+
+
+@pytest.mark.parametrize('field', ('departures_by_arrival_per_hour', 'goodput_by_arrival_per_hour'))
+def test_cohort_length_mismatch_rejected(field):
+    with pytest.raises(ValueError):
+        _series(n=3, **{field: (1.0, 2.0)})
+
+
+def test_cohort_goodput_counts_whole_bins_in_the_window():
+    s = _series(n=4, bin_s=60.0, goodput_by_arrival_per_hour=(60.0, 120.0, 180.0, 240.0))
+    assert cohort_goodput(s, 60.0, 180.0) == pytest.approx(2.0 + 3.0)
+    assert cohort_goodput(s, 30.0, 180.0) == pytest.approx(2.0 + 3.0)  # bin 0 is cut: left out
+    assert cohort_goodput(s, 0.0, 240.0) == pytest.approx(10.0)
+
+
+def test_cohort_goodput_needs_cohorts_and_a_window():
+    with pytest.raises(ValueError):
+        cohort_goodput(_series(), 0.0, 60.0)
+    s = _series(goodput_by_arrival_per_hour=(0.0,) * 3)
+    with pytest.raises(ValueError):
+        cohort_goodput(s, 60.0, 60.0)

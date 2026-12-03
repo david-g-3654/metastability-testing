@@ -27,6 +27,8 @@ class BinRecorder:
         self.never_started = [0] * n_bins
         self.departures = [0] * n_bins
         self.good = [0] * n_bins
+        self.cohort_departures = [0] * n_bins
+        self.cohort_good = [0] * n_bins
         self.removed = [0] * n_bins
         self.prompt_tokens = [0] * n_bins
         self.cached_tokens = [0] * n_bins
@@ -87,13 +89,25 @@ class BinRecorder:
     def is_good(self, slowdown: float, itl_ok_fraction: float) -> bool:
         return slowdown <= self.slowdown_limit and itl_ok_fraction >= self.itl_ok_fraction_min
 
-    def record_departure(self, time: float, slowdown: float, itl_ok_fraction: float) -> None:
-        """A completed session; it is goodput if it met both SLOs."""
+    def record_departure(self, time: float, slowdown: float, itl_ok_fraction: float,
+                         arrival_time: Optional[float] = None) -> None:
+        """A completed session; it is goodput if it met both SLOs.
+
+        Charged to its departure bin and, when arrival_time is given, to its
+        arrival bin's cohort.
+        """
+        good = self.is_good(slowdown, itl_ok_fraction)
         i = self.bin_index(time)
         if i is not None:
             self.departures[i] += 1
-            if self.is_good(slowdown, itl_ok_fraction):
+            if good:
                 self.good[i] += 1
+        if arrival_time is not None:
+            j = self.bin_index(arrival_time)
+            if j is not None:
+                self.cohort_departures[j] += 1
+                if good:
+                    self.cohort_good[j] += 1
 
     def record_working_set(self, i: int, tokens: float) -> None:
         self.working_set[i] = float(tokens)
@@ -137,4 +151,6 @@ class BinRecorder:
                                       else float(kill_surge_sessions_at_s)),
             scenario=scenario,
             seed=seed,
+            departures_by_arrival_per_hour=per_hour(self.cohort_departures),
+            goodput_by_arrival_per_hour=per_hour(self.cohort_good),
         )

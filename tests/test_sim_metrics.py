@@ -45,6 +45,21 @@ def test_departure_is_goodput_only_if_both_slos_hold():
     s = _build(rec)
     assert s.departures_per_hour == (60.0, 120.0, 60.0)
     assert s.goodput_per_hour == (60.0, 0.0, 60.0)
+    # No arrival times given: no cohort counts.
+    assert s.departures_by_arrival_per_hour == (0.0, 0.0, 0.0)
+
+
+def test_departure_is_charged_to_its_arrival_cohort():
+    rec = _rec(slowdown_limit=4.0, itl_ok_fraction_min=0.95)
+    rec.record_departure(130.0, 1.0, 1.0, arrival_time=5.0)   # good, arrived in bin 0
+    rec.record_departure(140.0, 5.0, 1.0, arrival_time=10.0)  # too slow, arrived in bin 0
+    rec.record_departure(150.0, 1.0, 1.0, arrival_time=70.0)  # good, arrived in bin 1
+    rec.record_departure(500.0, 1.0, 1.0, arrival_time=80.0)  # departs after the run: cohort only
+    s = _build(rec)
+    assert s.departures_per_hour == (0.0, 0.0, 180.0)
+    assert s.goodput_per_hour == (0.0, 0.0, 120.0)
+    assert s.departures_by_arrival_per_hour == (120.0, 120.0, 0.0)
+    assert s.goodput_by_arrival_per_hour == (60.0, 120.0, 0.0)
 
 
 def test_hit_rate_is_token_weighted_and_none_without_calls():

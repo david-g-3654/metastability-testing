@@ -24,6 +24,7 @@ _PER_BIN_FIELDS = (
     'first_call_wait_s',
     'working_set_tokens',
 )
+_COHORT_FIELDS = ('departures_by_arrival_per_hour', 'goodput_by_arrival_per_hour')
 
 
 @dataclass(frozen=True)
@@ -73,6 +74,12 @@ class RunSeries:
     kill_surge_sessions_at_s: Optional[float] = None
     scenario: str = ''
     seed: Optional[int] = None
+    # Arrival cohorts, the paper's goodput measure (section 5): of the sessions that
+    # arrived in the bin, those that completed by run end, and those of them that
+    # met both goodput SLOs. Sessions still live at run end, or removed, count in
+    # neither. Optional: None when the producer does not record cohorts.
+    departures_by_arrival_per_hour: Optional[Tuple[float, ...]] = None
+    goodput_by_arrival_per_hour: Optional[Tuple[float, ...]] = None
 
     def __post_init__(self) -> None:
         n = len(self.t)
@@ -83,6 +90,10 @@ class RunSeries:
         for name in _PER_BIN_FIELDS:
             if len(getattr(self, name)) != n:
                 raise ValueError('%s must have one entry per bin' % name)
+        for name in _COHORT_FIELDS:
+            value = getattr(self, name)
+            if value is not None and len(value) != n:
+                raise ValueError('%s must have one entry per bin when set' % name)
         for name in ('ttft_s', 'first_call_wait_s'):
             if not all(isinstance(samples, tuple) for samples in getattr(self, name)):
                 raise ValueError('%s must hold one tuple of samples per bin' % name)
@@ -99,3 +110,20 @@ class RunSeries:
     @property
     def duration_s(self) -> float:
         return len(self.t) * self.bin_s
+
+
+def cohort_goodput(series: RunSeries, start_s: float, end_s: float) -> float:
+    """Sessions that arrived in [start_s, end_s) and completed good by run end.
+
+    A count, not a rate. Compare it with the same cohort of a no-surge control
+    run, as the paper does: the run must last long enough for the cohort to
+    finish, since a session still live at run end does not count.
+    Only bins that lie wholly inside [start_s, end_s) are counted.
+    """
+    if series.goodput_by_arrival_per_hour is None:
+        raise ValueError('series has no arrival-cohort goodput')
+    if not end_s > start_s:
+        raise ValueError('need end_s > start_s')
+    scale = series.bin_s / 3600.0
+    return sum(g * scale for t, g in zip(series.t, series.goodput_by_arrival_per_hour)
+               if t >= start_s and t + series.bin_s <= end_s)

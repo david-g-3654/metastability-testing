@@ -33,21 +33,25 @@ describe the model's presets, not any real system.
 ## Recorded 50-seed run
 
 - Command: `python3 -m trapdoor sweep --seeds 50`
-- Date: 2026-12-03 (04:16 UTC), Python 3.9.6, macOS laptop, default `ClassifierConfig`;
-  re-run after the decode-count ITL change and the `overloaded` preset's move to 1.4 λref
-  (the table is unchanged from the earlier run)
-- Run time: 42.1 s wall clock for all 200 runs
+- Date: 2026-12-03 (04:37 UTC), Python 3.9.6, macOS laptop, default `ClassifierConfig`;
+  re-run after λref stopped rounding the decoder count (761.6/h to 817.2/h, so
+  every preset's rates rose by about 7 %)
+- Run time: 49.4 s wall clock for all 200 runs
 - Exit status: 0
 
 ```
 seeds 0..49
 scenario                   n     healthy  recovering  overloaded     trapped    P(trap)  95% Wilson
 healthy                   50          50           0           0           0      0.000  [0.000, 0.071]
-recovering                50           0          50           0           0      0.000  [0.000, 0.071]
+recovering                50           0          49           1           0      0.000  [0.000, 0.071]
 overloaded                50           0           0          50           0      0.000  [0.000, 0.071]
 trapped                   50           0           0           0          50      1.000  [0.929, 1.000]
 ```
 
-Every preset got its intended label on all 50 seeds. This shows that the
-presets are robust to the seed within this model. It does not show that a
-real system behaves the same way.
+Every preset got its intended label on 49 or 50 of 50 seeds. The exception is
+`recovering` seed 21, labelled `overloaded`: it is still draining at run end,
+and its final windows improved by 0.224, just under the 0.25 bar. Before the
+λref fix all 50 were `recovering`; the higher base rate slows the drain. We
+left the preset as it is rather than tune it back. This shows that the presets
+are robust to the seed within this model. It does not show that a real system
+behaves the same way.

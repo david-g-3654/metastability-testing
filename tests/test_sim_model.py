@@ -122,11 +122,11 @@ def test_offered_matches_configured_schedule_exactly():
     base = cfg.base_rate_per_s * 3600.0
     for t, offered in zip(s.t, s.offered_per_hour):
         if cfg.surge_start_s <= t < cfg.surge_end_s:
-            assert offered == base * cfg.surge_factor
+            assert offered == pytest.approx(base * cfg.surge_factor, rel=1e-12)
         elif t >= cfg.surge_end_s:
-            assert offered == base * cfg.post_surge_factor
+            assert offered == pytest.approx(base * cfg.post_surge_factor, rel=1e-12)
         else:
-            assert offered == base
+            assert offered == pytest.approx(base, rel=1e-12)
 
 
 def test_offered_averages_a_rate_change_inside_a_bin():
@@ -169,11 +169,13 @@ def test_warm_critical_rate_formula():
     work = (1000 + 2 * 500) / 500.0 + 3 * 10 * 0.1
     assert cfg.warm_session_work_s(0.1) == pytest.approx(work)
     # At warm saturation only the decoding share of slots sets the ITL, and
-    # that share depends on the ITL: the result is a fixed point.
+    # that share depends on the ITL: the result is a fixed point. The mean
+    # number of decoding calls is not rounded to a whole number.
     itl = cfg.warm_saturation_itl_s()
     decode = 3 * 10 * itl
     share = decode / (cfg.warm_session_work_s(0.0) + decode)
-    assert itl == pytest.approx(cfg.itl_s(int(round(cfg.num_slots * share))))
+    assert itl == pytest.approx(cfg.itl_s(cfg.num_slots * share), rel=1e-9)
+    assert cfg.num_slots * share != pytest.approx(round(cfg.num_slots * share))
     assert cfg.itl_idle_s <= itl < cfg.itl_full_s
     assert cfg.warm_critical_rate_per_s() == pytest.approx(4 / cfg.warm_session_work_s(itl))
 
@@ -187,7 +189,7 @@ def _itl_ok_of_second_session(second_arrival_s):
     m.schedule_next_arrival = lambda: None
     done = []
     record = m.rec.record_departure
-    m.rec.record_departure = lambda t, sd, ok: (done.append((t, ok)), record(t, sd, ok))
+    m.rec.record_departure = lambda t, sd, ok, a: (done.append((t, ok)), record(t, sd, ok, a))
     m.loop.schedule(0.0, m.on_arrival)
     m.loop.schedule(second_arrival_s, m.on_arrival)
     m.run()
@@ -213,9 +215,9 @@ def _single_session(cfg):
     done = []
     record = m.rec.record_departure
 
-    def capture(time, slowdown, ok):
+    def capture(time, slowdown, ok, arrival):
         done.append((slowdown, ok))
-        record(time, slowdown, ok)
+        record(time, slowdown, ok, arrival)
 
     m.rec.record_departure = capture
     m.loop.schedule(0.0, m.on_arrival)

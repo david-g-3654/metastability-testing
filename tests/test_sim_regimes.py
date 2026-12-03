@@ -2,9 +2,11 @@
 # the TRAPPED rule of SEAM 3 (steps 1-5, default thresholds) are written out
 # here so these tests do not depend on trapdoor.classifier.
 import statistics
+from dataclasses import replace
 
 import pytest
 
+from trapdoor.series import cohort_goodput
 from trapdoor.sim import SCENARIOS, scenario, simulate
 
 SEEDS = (0, 1, 2)
@@ -20,11 +22,27 @@ BASELINE_S = 1200.0
 _CACHE = {}
 
 
-def run(name, seed):
-    key = (name, seed)
+def run(name, seed, duration_s=None):
+    key = (name, seed, duration_s)
     if key not in _CACHE:
-        _CACHE[key] = simulate(scenario(name, seed))
+        cfg = scenario(name, seed)
+        if duration_s is not None:
+            cfg = replace(cfg, duration_s=duration_s)
+        _CACHE[key] = simulate(cfg)
     return _CACHE[key]
+
+
+# The paper's goodput measure (section 5): sessions that arrive in the hour
+# after the surge, against the same hour of a no-surge control. Runs last long
+# enough for both cohorts to finish (a healthy session lasts 15-20 minutes).
+COHORT_S = 3600.0
+COHORT_RUN_S = 14400.0
+
+
+def cohort(name, seed):
+    s = run(name, seed, COHORT_RUN_S)
+    start = scenario('trapped', seed).surge_end_s
+    return cohort_goodput(s, start, start + COHORT_S), s
 
 
 def bins(s, a, b):
@@ -154,16 +172,33 @@ def test_trapped(seed):
     post_rate = s.offered_per_hour[-1]
     assert 0 < departures < post_rate
     assert w1['departures_per_hour'] > 0 and w2['departures_per_hour'] > 0
-    # Some sessions still meet both goodput SLOs, but far fewer than without
-    # the surge (the paper's SGLang run: 17 vs 138 sessions/h, section 3.2).
-    goodput = (w1['goodput_per_hour'] + w2['goodput_per_hour']) / 2.0
-    healthy = run('healthy', seed)
-    hw1, hw2 = final_windows(healthy)
-    healthy_goodput = (hw1['goodput_per_hour'] + hw2['goodput_per_hour']) / 2.0
-    assert 0 < goodput <= 0.5 * healthy_goodput
+    # Goodput by arrival cohort against the no-surge control: the trap at least
+    # halves it. (The paper's real run kept about 12 %; here it is 0, see
+    # test_trapped_cohort_keeps_some_goodput.)
+    good, _ = cohort('trapped', seed)
+    control, _ = cohort('healthy', seed)
+    assert control > 0
+    assert good <= 0.5 * control
     after = [o for t, o in zip(s.t, s.offered_per_hour) if t >= s.surge_end_s]
     before = [o for t, o in zip(s.t, s.offered_per_hour) if t < s.surge_start_s]
     assert set(after) == set(before) and len(set(before)) == 1
+
+
+@pytest.mark.xfail(strict=True, reason='known gap (docs/simulator.md): every session '
+                   'arriving after the surge fails the slowdown limit, so trapped cohort '
+                   'goodput is 0, where the paper measured about 12 % of the control')
+def test_trapped_cohort_keeps_some_goodput():
+    good, _ = cohort('trapped', 0)
+    assert good > 0
+
+
+@pytest.mark.parametrize('seed', SEEDS)
+def test_control_cohort_is_all_good(seed):
+    control, s = cohort('healthy', seed)
+    start = scenario('trapped', seed).surge_end_s
+    arrived = sum(a * s.bin_s / 3600.0 for t, a in zip(s.t, s.arrivals_per_hour)
+                  if start <= t and t + s.bin_s <= start + COHORT_S)
+    assert control >= 0.95 * arrived
 
 
 @pytest.mark.parametrize('seed', SEEDS)
